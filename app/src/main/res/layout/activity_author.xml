@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:paddingHorizontal="68pt" android:paddingVertical="48pt" android:background="#0D1110"
+    android:clipChildren="false" android:clipToPadding="false">
+    <TextView android:id="@+id/profile" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="作者主页" android:textSize="22sp" android:textColor="#FFFFFF" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginVertical="14dp">
+        <TextView android:id="@+id/works" style="@style/LanternAction" android:text="作品" />
+        <TextView android:id="@+id/collections" style="@style/LanternAction" android:text="合集" />
+        <TextView android:id="@+id/more" style="@style/LanternAction" android:text="加载更多" android:visibility="gone" />
+    </LinearLayout>
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CCFFFFFF" android:paddingBottom="10dp" />
+    <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:clipChildren="false" android:clipToPadding="false" />
+</LinearLayout>

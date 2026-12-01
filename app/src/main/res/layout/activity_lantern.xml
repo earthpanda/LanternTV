@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#0D1110" android:orientation="vertical" android:paddingHorizontal="68pt" android:paddingVertical="30pt"
+    android:clipChildren="false" android:clipToPadding="false">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="52dp">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_gravity="center" android:orientation="horizontal" android:gravity="center">
+            <TextView android:id="@+id/live" style="@style/LanternNav" android:text="直播" />
+            <TextView android:id="@+id/douyin" style="@style/LanternNav" android:text="推荐" />
+            <TextView android:id="@+id/mine" style="@style/LanternNav" android:text="我的" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_gravity="end|center_vertical" android:orientation="horizontal">
+            <TextView android:id="@+id/search" style="@style/LanternNav" android:text="搜索" />
+            <TextView android:id="@+id/refresh" style="@style/LanternNav" android:text="刷新" />
+            <TextView android:id="@+id/login" style="@style/LanternNav" android:text="登录" />
+            <TextView android:id="@+id/more" style="@style/LanternNav" android:text="更多" android:visibility="gone" />
+        </LinearLayout>
+    </FrameLayout>
+    <LinearLayout android:id="@+id/account_tabs" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="136dp" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:id="@+id/account_avatar" android:layout_width="76dp" android:layout_height="76dp" android:layout_marginEnd="22dp" android:scaleType="centerCrop" android:contentDescription="@null" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/account_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="我的抖音" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" />
+                <TextView android:id="@+id/account_signature" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:singleLine="true" android:ellipsize="end" android:textColor="#A8B0AC" android:textSize="14sp" />
+            </LinearLayout>
+            <TextView android:id="@+id/account_following" style="@style/LanternAccountStat" android:text="—\n关注" />
+            <TextView android:id="@+id/account_followers" style="@style/LanternAccountStat" android:text="—\n粉丝" />
+            <TextView android:id="@+id/account_likes" style="@style/LanternAccountStat" android:text="—\n获赞" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="52dp" android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/works" style="@style/LanternNav" android:text="作品" />
+            <TextView android:id="@+id/liked" style="@style/LanternNav" android:text="喜欢" />
+            <TextView android:id="@+id/favorites" style="@style/LanternNav" android:text="收藏" />
+            <TextView android:id="@+id/history" style="@style/LanternNav" android:text="最近观看" />
+            <TextView android:id="@+id/later" style="@style/LanternNav" android:text="稍后观看" />
+            <TextView android:id="@+id/account_settings" style="@style/LanternNav" android:text="设置" />
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginVertical="12dp" android:textColor="#DDFFFFFF" android:textSize="16sp" />
+    <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:clipChildren="false" android:clipToPadding="false" />
+</LinearLayout>

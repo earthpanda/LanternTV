@@ -1,0 +1,24 @@
+<resources>
+    <style name="LanternAction">
+        <item name="android:layout_width">wrap_content</item><item name="android:layout_height">48dp</item>
+        <item name="android:layout_marginEnd">10dp</item><item name="android:paddingHorizontal">20dp</item>
+        <item name="android:gravity">center</item><item name="android:textColor">#FFFFFF</item><item name="android:textSize">16sp</item>
+        <item name="android:background">@drawable/lantern_card_background</item><item name="android:focusable">true</item><item name="android:clickable">true</item>
+    </style>
+    <style name="LanternNav" parent="LanternAction">
+        <item name="android:background">@drawable/lantern_nav_background</item>
+        <item name="android:textColor">@color/lantern_nav_text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="LanternPlayerNav" parent="LanternNav">
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:paddingHorizontal">18dp</item>
+        <item name="android:focusable">false</item>
+    </style>
+    <style name="LanternAccountStat">
+        <item name="android:layout_width">80dp</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:gravity">center</item><item name="android:textColor">#BEC6C1</item>
+        <item name="android:textSize">14sp</item><item name="android:lineSpacingExtra">6dp</item>
+    </style>
+</resources>

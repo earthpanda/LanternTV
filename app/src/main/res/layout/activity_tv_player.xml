@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+    <FrameLayout android:id="@+id/video_frame" android:layout_width="match_parent" android:layout_height="match_parent">
+        <SurfaceView android:id="@+id/video" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="center" />
+    </FrameLayout>
+    <LinearLayout android:id="@+id/top_controls" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:padding="12dp" android:background="@drawable/lantern_player_top_scrim">
+        <TextView android:id="@+id/nav_live" style="@style/LanternPlayerNav" android:text="直播" />
+        <TextView android:id="@+id/nav_recommend" style="@style/LanternPlayerNav" android:text="推荐" />
+        <TextView android:id="@+id/nav_search" style="@style/LanternPlayerNav" android:text="搜索" />
+        <TextView android:id="@+id/nav_mine" style="@style/LanternPlayerNav" android:text="我的" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/bottom_controls" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:orientation="vertical" android:paddingStart="24dp" android:paddingEnd="110dp" android:paddingTop="32dp" android:paddingBottom="12dp" android:background="@drawable/lantern_player_bottom_scrim">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="2" />
+        <TextView android:id="@+id/eyebrow" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#C7FFFFFF" android:textSize="14sp" />
+        <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" />
+        <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="12dp" android:max="1000" android:layout_marginTop="8dp" />
+        <TextView android:id="@+id/time" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#DDFFFFFF" />
+    </LinearLayout>
+    <TextView android:id="@+id/actions_hint" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_vertical|end" android:layout_marginEnd="22dp" android:gravity="center" android:padding="12dp" android:text="作者\n\n评论\n\n收藏\n\n弹幕\n\n菜单" android:textColor="#FFFFFF" android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1" android:shadowRadius="4" android:textSize="15sp" />
+    <TextView android:id="@+id/danmaku" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_marginTop="90dp" android:textColor="#FFFFFF" android:shadowColor="#FF000000" android:shadowDx="1" android:shadowDy="1" android:shadowRadius="4" android:textSize="22sp" android:visibility="gone" />
+    <LinearLayout android:id="@+id/panel" android:layout_width="360dp" android:layout_height="match_parent" android:layout_gravity="end" android:background="#F0202630" android:orientation="vertical" android:padding="24dp" android:visibility="gone">
+        <TextView android:id="@+id/panel_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="22sp" android:textColor="#FFFFFF" />
+        <androidx.leanback.widget.VerticalGridView android:id="@+id/panel_list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="16dp" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:minHeight="68dp" android:orientation="vertical" android:layout_marginBottom="8dp" android:padding="12dp"
+    android:background="@drawable/lantern_card_background" android:focusable="true" android:clickable="true">
+    <TextView android:id="@+id/author" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#C9EC91" android:textSize="14sp" />
+    <TextView android:id="@+id/content" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:textColor="#FFFFFF" android:textSize="15sp" />
+</LinearLayout>
