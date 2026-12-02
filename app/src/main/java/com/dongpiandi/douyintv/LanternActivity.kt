@@ -119,6 +119,7 @@ class LanternActivity : DesignPointsActivity() {
             },
             onActionHidden = { binding.mine.requestFocus() },
         )
+        binding.root.post { if (!isFinishing && !isDestroyed) PlaybackBootstrap.prepare(applicationContext, lifecycleScope) }
         loadingIndicator = PageLoadingIndicator(this, binding.status, followStatusLoading = false)
         binding.list.configureContentGrid(rows = true)
         binding.liveList.configureContentGrid(rows = true)

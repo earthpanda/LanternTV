@@ -2,6 +2,13 @@
 
 本项目使用或改编了以下开源项目。各项目仍归其原作者所有，并适用各自的许可证。
 
+## Material Design Icons
+
+- Upstream: <https://github.com/google/material-design-icons>
+- Copyright: Google LLC
+- License: Apache License 2.0 ([license text](licenses/Material-Icons-Apache-2.0.txt))
+- Local use: player icons in `app/src/main/res/drawable/ic_player_*.xml`, converted from the upstream Material Icons SVG paths.
+
 ## abogus
 
 - Upstream: <https://github.com/sobird/abogus>

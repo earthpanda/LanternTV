@@ -341,6 +341,16 @@ data class MobileCommentListResponse(
 )
 
 @Serializable
+internal data class WebCommentListResponse(
+    val status_code: Int = 0,
+    val status_msg: String? = null,
+    val comments: List<CommentDto>? = null,
+    val cursor: Long = 0,
+    val has_more: JsonPrimitive? = null,
+    val total: Long = 0,
+)
+
+@Serializable
 data class MobileStatusDto(
     @SerialName("StatusCode")
     val statusCode: Int = 0,

@@ -13,17 +13,26 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.Gravity
 import android.widget.FrameLayout
 import com.bumptech.glide.Glide
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.leanback.widget.OnChildViewHolderSelectedListener
+import androidx.leanback.widget.ViewHolderTask
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import com.ai.playback.AndroidPlayer
 import com.ai.playback.CommandResult
+import com.ai.playback.PlaybackOptions
 import com.ai.playback.PlaybackPhase
 import com.ai.playback.PlaybackErrorCode
 import com.ai.playback.PlaybackSnapshot
@@ -40,6 +49,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import com.dongpiandi.douyintv.model.DanmakuMessage
+import com.dongpiandi.douyintv.model.ShortComment
 import com.dongpiandi.douyintv.data.PlaybackPreferences
 
 class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
@@ -95,9 +105,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     private var hideScheduled = false
     private val hideControls = Runnable { hideScheduled = false; if (snapshot.phase == PlaybackPhase.PLAYING && binding.panel.visibility != View.VISIBLE) setControls(false) }
     private var panel = ""
+    private var panelReturnFocus: View? = null
+    private var settingsPosition = 0
+    private val commentAdapter = CommentAdapter()
     private var playbackForeground = false
     private var warmupJob: Job? = null
     private var warmup: PlaybackWarmup? = null
+    private val mediaRoutes = MediaRouteSelector()
     private var playbackGeneration = 0L
     private var warmupScheduled = false
     private var warmupDirection = 1
@@ -141,14 +155,22 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         binding.video.holder.addCallback(this)
         binding.videoFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePicture() }
         binding.panelList.setNumColumns(1)
+        binding.panelList.addOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
+            override fun onChildViewHolderSelected(parent: RecyclerView, child: RecyclerView.ViewHolder?, position: Int, subposition: Int) {
+                if (child != null && parent.hasFocus()) maybeLoadMoreComments(position)
+            }
+        })
+        binding.panelList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (panel != "comments" || dy <= 0) return
+                val last = (0 until recyclerView.childCount).maxOfOrNull { index ->
+                    recyclerView.getChildAdapterPosition(recyclerView.getChildAt(index))
+                } ?: return
+                maybeLoadMoreComments(last)
+            }
+        })
         binding.root.requestFocus()
         controlActions().forEach { view ->
-            val textView = view as android.widget.TextView
-            val icons = textView.compoundDrawablesRelative
-            icons.forEach { drawable ->
-                drawable?.setBounds(0, 0, resources.designPoints(27f), resources.designPoints(27f))
-            }
-            textView.setCompoundDrawablesRelative(icons[0], icons[1], icons[2], icons[3])
             view.setOnFocusChangeListener { _, focused ->
                 if (focused) { lastFocusedAction = view; handler.removeCallbacks(hideControls); hideScheduled = false }
             }
@@ -162,6 +184,11 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         binding.actionComments.setOnClickListener { activeItem?.let { handleAction(0, it) } }
         binding.actionAuthor.setOnClickListener { activeItem?.let { handleAction(1, it) } }
         binding.actionDanmaku.setOnClickListener { activeItem?.let { handleAction(8, it) } }
+        binding.settingsHint.setOnClickListener { openActions() }
+        binding.commentRetry.setOnClickListener { playbackData.loadComments() }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { playbackData.comments.collect(::renderComments) }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -190,6 +217,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         val nextCandidate = warmup?.takeIf { it.itemId == item.id }
         val wasWarmed = nextCandidate?.warmed == true
         saveProgress()
+        if (panel == "comments" && activeItem?.id != item.id) closePanel()
         activeItem = item
         job?.cancel()
         danmakuJob?.cancel(); danmakuMessages = emptyList(); lastDanmakuPosition = -1
@@ -244,7 +272,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         binding.eyebrow.text = item.video?.let { "@${item.author}   赞 ${it.likeCount} · 评论 ${it.commentCount}   ${formatVideoDuration(it.durationMs)}" } ?: "直播 · ${item.author}"
         listOf(binding.actionComments, binding.actionDanmaku).forEach { it.visibility = if (item.video != null) View.VISIBLE else View.GONE }
         binding.actionAuthor.visibility = if (item.video?.authorSecUid?.isNotBlank() == true) View.VISIBLE else View.GONE
-        binding.actionDanmaku.text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"
+        binding.actionDanmakuLabel.text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"
         if (danmakuEnabled && item.video != null) loadDanmaku(item)
         binding.status.text = "正在加载"
         setControls(false)
@@ -261,7 +289,9 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     playbackData.resumePosition(video)
                 } ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${preparedPlayer != null} restore=${restoreMs > 1000}")
-                val urls = (listOf(item.url) + item.video?.playUrls.orEmpty()).filter { it.isNotBlank() }.distinct()
+                val candidates = item.playbackUrls()
+                val urls = if (item.live) candidates else nextCandidate?.urls ?: mediaRoutes.order(candidates, cookie)
+                android.util.Log.i("LanternPlayback", "source candidates=${urls.size}")
                 var retries = 0
                 var outputFallback = false
                 var lastPosition = restoreMs
@@ -275,7 +305,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     player = it
                     surface?.let(it::setSurface)
                 }
-                var result = if (retries == 0 && created === preparedPlayer) created.play() else created.loadNetwork(bridge.url)
+                var result = if (retries == 0 && created === preparedPlayer) created.play() else loadSource(created, bridge, item.live)
                 android.util.Log.i("LanternPlayback", "switch command elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${created === preparedPlayer} accepted=${result !is CommandResult.Rejected}")
                 if (result is CommandResult.Rejected && created === preparedPlayer) {
                     standbyDecoderEnabled = false
@@ -285,13 +315,15 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     }
                     if (stopWait === release) stopWait = null
                     created = AndroidPlayer.create(applicationContext).also { player = it; surface?.let(it::setSurface) }
-                    result = created.loadNetwork(bridge.url)
+                    result = loadSource(created, bridge, item.live)
                 }
                 if (result is CommandResult.Rejected) { binding.status.text = "无法打开视频：${result.failure.code}"; setControls(true); return@launch }
                 if (!item.live && !warmupScheduled) {
                     warmupScheduled = true
                     scheduleNextWarmup(generation)
                 }
+                val attemptStartedAt = SystemClock.elapsedRealtime()
+                var attemptPlayed = false
                 val failure = created.state.first { value ->
                     if (value.phase == PlaybackPhase.PLAYING && (restored || restoreMs <= 1000)) {
                         if (restoreMs <= 1000 || value.positionMs >= restoreMs - 2000) {
@@ -300,6 +332,10 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                         }
                     }
                     snapshot = value
+                    if (value.phase == PlaybackPhase.PLAYING && !attemptPlayed) {
+                        attemptPlayed = true
+                        if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
+                    }
                     if (value.phase == PlaybackPhase.PLAYING && binding.videoCover.visibility == View.VISIBLE) {
                         binding.videoCover.visibility = View.GONE
                         android.util.Log.i("LanternPlayback", "playing elapsedMs=${SystemClock.elapsedRealtime() - startedAt} warmed=$wasWarmed standby=${created === preparedPlayer}")
@@ -359,6 +395,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     value.phase == PlaybackPhase.FAILED
                 }
                 val code = failure.failure?.code
+                if (!item.live && code == PlaybackErrorCode.SOURCE_IO) mediaRoutes.recordFailure(mediaUrl)
                 android.util.Log.w("LanternPlayback", "playback failed code=$code positionMs=$lastPosition retry=$retries")
                 if (!outputFallback && code == PlaybackErrorCode.OUTPUT_FAILED) {
                     // Reopen the same media after a renderer failure, not the next URL.
@@ -395,7 +432,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 restored = false
                 binding.status.text = "连接中断，正在重试（$retries/2）"
                 setControls(true)
-                delay(retries * 1000L)
+                if (item.live || attemptPlayed || retries >= urls.size) delay(retries * 1000L)
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -414,12 +451,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             val next = items.getOrNull(itemIndex + warmupDirection) ?: return@launch
             if (next.live || next.url.isBlank()) return@launch
             val cookie = (application as DouyinTvApplication).container.sessionStore.cookieHeader()
-            val candidate = PlaybackWarmup(next.id, MediaProxy(next.url, Source.DOUYIN, cookie))
+            val urls = mediaRoutes.order(next.playbackUrls(), cookie)
+            val mediaUrl = urls.firstOrNull() ?: return@launch
+            val candidate = PlaybackWarmup(next.id, urls, MediaProxy(mediaUrl, Source.DOUYIN, cookie))
             warmup?.close()
             warmup = candidate
             try {
-                // A prepared decoder already fetches its own media. Do not make it wait for
-                // a separate probe whose body is discarded; use that probe only as fallback.
+                // A prepared decoder fetches its own media; otherwise prefetch the prefix.
                 val prepared = standbyDecoderEnabled && candidate.prepareDecoder(applicationContext)
                 if (!prepared && generation == playbackGeneration && playbackForeground) candidate.warm()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -429,12 +467,20 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun CardItem.playbackUrls() = (listOf(url) + video?.playUrls.orEmpty()).filter { it.isNotBlank() }.distinct()
+
+    private fun loadSource(player: AndroidPlayer, bridge: MediaProxy, live: Boolean): CommandResult =
+        if (live) player.loadNetwork(bridge.url)
+        else player.loadNetwork(bridge.url, PlaybackOptions(), SHORT_VIDEO_BUFFER_TARGET_MS)
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (panel.isNotEmpty()) {
             if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SETTINGS) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) closePanel()
                 return true
             }
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN &&
+                binding.panelList.hasFocus()) maybeLoadMoreComments(binding.panelList.selectedPosition)
             return super.dispatchKeyEvent(event)
         }
         val controlsVisible = binding.bottomControls.visibility == View.VISIBLE
@@ -640,9 +686,9 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     }
     private fun openActions() {
         cancelRemoteSeek()
-        panel = "actions"; handler.removeCallbacks(hideControls); hideScheduled = false
-        binding.panel.visibility = View.VISIBLE
-        binding.panelTitle.text = "操作"
+        if (panel.isEmpty()) settingsPosition = 0
+        showPanel("actions")
+        binding.panelTitle.setText(R.string.player_settings)
         val item = items[itemIndex]
         val actions: List<Pair<String, () -> Unit>> = if (item.video == null) emptyList() else buildList {
             add("查看评论" to { handleAction(0, item) })
@@ -662,17 +708,22 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 openChoices("弹幕不透明度", listOf("40%", "70%", "100%"), playbackPreferences.danmakuOpacity) { playbackPreferences.danmakuOpacity = it; applyDanmakuAppearance(); openActions() }
             })
         }
-        binding.panelList.adapter = RowAdapter(actions.map { it.first }.ifEmpty { listOf("当前直播暂无可用操作") }) { index -> actions.getOrNull(index)?.second?.invoke() }
-        binding.panelList.scrollToPosition(0)
-        binding.panelList.post { binding.panelList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        val rows = actions.map { it.first }.ifEmpty { listOf("当前直播暂无可用操作") }
+        val select: (Int) -> Unit = { index ->
+            settingsPosition = index
+            actions.getOrNull(index)?.second?.invoke()
+        }
+        val current = binding.panelList.adapter as? RowAdapter
+        if (current?.isSettings == true) current.updateSettings(rows, select)
+        else binding.panelList.adapter = RowAdapter(rows, select, isSettings = true)
+        focusPanelRow(settingsPosition.coerceIn(rows.indices))
     }
     private fun openChoices(title: String, options: List<String>, current: Int, onSelect: (Int) -> Unit) {
         panel = "choices"
         binding.panelTitle.text = title
         binding.panelList.adapter = RowAdapter(options.mapIndexed { index, label -> if (index == current) "$label  ✓" else label }, onSelect)
         val selected = current.coerceIn(0, options.lastIndex)
-        binding.panelList.scrollToPosition(selected)
-        binding.panelList.post { binding.panelList.findViewHolderForAdapterPosition(selected)?.itemView?.requestFocus() }
+        focusPanelRow(selected)
     }
     private fun openSpeedChoices() {
         val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -701,22 +752,77 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         binding.danmaku.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PT, listOf(26f, 32f, 40f)[playbackPreferences.danmakuSize])
         binding.danmaku.alpha = listOf(0.4f, 0.7f, 1f)[playbackPreferences.danmakuOpacity]
     }
-    private fun closePanel() { panel = ""; binding.panel.visibility = View.GONE; binding.root.requestFocus(); setControls(true) }
+    private fun showPanel(name: String) {
+        if (panel.isEmpty()) panelReturnFocus = currentFocus
+        if (panel == "comments" && name != panel) clearCommentsPanel()
+        panel = name
+        handler.removeCallbacks(hideControls)
+        hideScheduled = false
+        binding.panel.isVisible = true
+        binding.panelList.isVisible = true
+    }
+
+    private fun focusPanelRow(position: Int) {
+        val adapter = binding.panelList.adapter
+        binding.panelList.setSelectedPosition(position, ViewHolderTask { holder ->
+            if (panel.isNotEmpty() && binding.panelList.adapter === adapter) holder.itemView.requestFocus()
+        })
+    }
+
+    private fun closePanel() {
+        val wasComments = panel == "comments"
+        panel = ""
+        if (wasComments) clearCommentsPanel()
+        binding.panel.isVisible = false
+        setControls(true)
+        if (panelReturnFocus?.takeIf { it.isShown }?.requestFocus() != true) binding.root.requestFocus()
+        panelReturnFocus = null
+    }
+
+    private fun clearCommentsPanel() {
+        playbackData.closeComments()
+        commentAdapter.submitList(null)
+        binding.commentLoading.isVisible = false
+        binding.commentEmpty.isVisible = false
+        binding.commentRetry.isVisible = false
+    }
+
+    private fun maybeLoadMoreComments(position: Int) {
+        if (panel != "comments" || position < 0) return
+        val state = playbackData.comments.value
+        if (!state.failed && state.items.isNotEmpty() && position >= state.items.lastIndex - 3) {
+            playbackData.loadComments()
+        }
+    }
+
+    private fun renderComments(state: PlaybackCommentsState) {
+        if (panel != "comments" || state.videoId != activeItem?.video?.id) return
+        val hasItems = state.items.isNotEmpty()
+        val total = state.total.takeIf { it > 0 } ?: activeItem?.video?.commentCount ?: 0L
+        binding.panelTitle.text = if (total > 0) getString(R.string.player_comments_count, total) else getString(R.string.player_comments)
+        val focusFirst = hasItems && (commentAdapter.currentList.isEmpty() || binding.commentRetry.hasFocus())
+        if (!state.failed && binding.commentRetry.hasFocus()) binding.panel.requestFocus()
+        binding.panelList.isVisible = hasItems
+        binding.commentLoading.updateLayoutParams<FrameLayout.LayoutParams> {
+            gravity = if (hasItems) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+        }
+        binding.commentLoading.isVisible = state.loading
+        binding.commentEmpty.isVisible = !hasItems && !state.loading && !state.failed
+        binding.commentRetry.isVisible = state.failed
+        if (state.failed && !hasItems) binding.commentRetry.requestFocus()
+        commentAdapter.submitList(state.items) {
+            if (panel == "comments" && focusFirst && binding.panelList.adapter === commentAdapter) focusPanelRow(0)
+        }
+    }
     private fun handleAction(index: Int, item: CardItem) {
         val video = item.video ?: return
         when (index) {
             0 -> {
-                panel = "comments"; binding.panel.visibility = View.VISIBLE; handler.removeCallbacks(hideControls); hideScheduled = false; binding.panelTitle.text = "评论"; binding.panelList.adapter = RowAdapter(listOf("正在加载…")) {}
-                lifecycleScope.launch {
-                    try {
-                        val comments = playbackData.comments(video.id)
-                        if (panel != "comments" || activeItem?.id != item.id) return@launch
-                        binding.panelTitle.text = "评论 ${comments.total}"
-                        binding.panelList.adapter = if (comments.comments.isEmpty()) RowAdapter(listOf("暂无评论")) {} else CommentAdapter(comments.comments)
-                        binding.panelList.post { binding.panelList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { if (panel == "comments") binding.panelList.adapter = RowAdapter(listOf("评论加载失败：${e.message ?: "请重试"}")) {} }
-                }
+                showPanel("comments")
+                binding.panelList.adapter = commentAdapter
+                binding.panel.requestFocus()
+                playbackData.openComments(video.id)
+                renderComments(playbackData.comments.value)
             }
             1 -> {
                 if (video.authorSecUid.isBlank()) { android.widget.Toast.makeText(this, "作者信息不可用", android.widget.Toast.LENGTH_SHORT).show(); return }
@@ -726,7 +832,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             8 -> {
                 danmakuEnabled = !danmakuEnabled
                 playbackPreferences.danmakuEnabled = danmakuEnabled
-                binding.actionDanmaku.text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"
+                binding.actionDanmakuLabel.text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"
                 if (danmakuEnabled) {
                     loadDanmaku(item)
                 } else { danmakuJob?.cancel(); binding.danmaku.animate().cancel(); binding.danmaku.visibility = View.GONE }
@@ -741,12 +847,11 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 val messages = playbackData.danmaku(video.id, video.durationMs)
                 if (activeItem?.id == item.id && danmakuEnabled) {
                     danmakuMessages = messages; lastDanmakuPosition = snapshot.positionMs - 1
-                    if (messages.isEmpty()) android.widget.Toast.makeText(this@TvPlayerActivity, "暂无弹幕", android.widget.Toast.LENGTH_SHORT).show()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 if (activeItem?.id == item.id) {
-                    danmakuEnabled = false; binding.actionDanmaku.text = "弹幕：关"
+                    danmakuEnabled = false; binding.actionDanmakuLabel.text = "弹幕：关"
                     android.widget.Toast.makeText(this@TvPlayerActivity, "弹幕加载失败", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
@@ -798,19 +903,42 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     override fun onDestroy() { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); warmupJob?.cancel(); warmup?.close(); warmup = null; job?.cancel(); player?.setSurface(null); player?.close(); player = null; proxy?.close(); proxy = null; handler.removeCallbacksAndMessages(null); super.onDestroy() }
 }
 
-private class CommentAdapter(private val data: List<com.dongpiandi.douyintv.model.ShortComment>) : RecyclerView.Adapter<CommentAdapter.Holder>() {
+private class CommentAdapter : ListAdapter<ShortComment, CommentAdapter.Holder>(object : DiffUtil.ItemCallback<ShortComment>() {
+    override fun areItemsTheSame(oldItem: ShortComment, newItem: ShortComment) = oldItem.id == newItem.id
+    override fun areContentsTheSame(oldItem: ShortComment, newItem: ShortComment) = oldItem == newItem
+}) {
     class Holder(val binding: ItemCommentBinding) : RecyclerView.ViewHolder(binding.root)
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(ItemCommentBinding.inflate(LayoutInflater.from(parent.context), parent, false))
-    override fun getItemCount() = data.size
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val comment = data[position]
-        holder.binding.author.text = "${comment.nickname}  ·  赞 ${comment.likeCount}"
-        holder.binding.content.text = comment.text
+        val comment = getItem(position)
+        with(holder.binding) {
+            author.text = comment.nickname
+            content.text = comment.text
+            likes.text = root.context.getString(R.string.player_comment_likes, comment.likeCount)
+            avatarInitial.text = comment.nickname.take(1)
+            CardImageLoader.loadAvatar(avatar, comment.avatarUrl)
+        }
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        CardImageLoader.clear(holder.binding.avatar)
+        super.onViewRecycled(holder)
     }
 }
 
-private class RowAdapter(private val data: List<String>, private val onClick: (Int) -> Unit) : RecyclerView.Adapter<RowAdapter.Holder>() {
+private class RowAdapter(
+    private var data: List<String>,
+    private var onClick: (Int) -> Unit,
+    val isSettings: Boolean = false,
+) : RecyclerView.Adapter<RowAdapter.Holder>() {
     class Holder(val binding: ItemPlayerRowBinding) : RecyclerView.ViewHolder(binding.root)
+    fun updateSettings(rows: List<String>, onSelect: (Int) -> Unit) {
+        val previous = data
+        data = rows
+        onClick = onSelect
+        if (previous.size != rows.size) notifyDataSetChanged()
+        else rows.indices.filter { previous[it] != rows[it] }.forEach(::notifyItemChanged)
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(ItemPlayerRowBinding.inflate(LayoutInflater.from(parent.context), parent, false))
     override fun getItemCount() = data.size
     override fun onBindViewHolder(holder: Holder, position: Int) {

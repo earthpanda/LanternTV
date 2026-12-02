@@ -12,6 +12,7 @@ val releaseSigning = signingProperties()
 android {
     namespace = "com.dongpiandi.douyintv"
     compileSdk = 35
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.example.lanterntv"
@@ -68,7 +69,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
-    implementation(files("libs/playback-android.aar"))
+    implementation("com.ai.media:playback-android:0.1.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

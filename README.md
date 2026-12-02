@@ -6,7 +6,7 @@ Android TV 抖音内容浏览与播放样机，使用 Kotlin、XML、ViewBinding
 
 ## 构建
 
-需要 JDK 17、Android SDK 35；使用工程已提供的本地播放器组件构建。
+需要 JDK 17、Android SDK 35 和 NDK `29.0.14206865`。工程通过 Gradle composite build 直接使用相邻目录 `../PlaybackSDK` 的源码，构建时自动选择 SDK 对应的 debug 或 release 变体；不会回退到旧 AAR。若 SDK 位于其他位置，可使用 `-PplaybackSdkDir=<SDK源码目录>` 指定。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon '-Pkotlin.compiler.execution.strategy=in-process'

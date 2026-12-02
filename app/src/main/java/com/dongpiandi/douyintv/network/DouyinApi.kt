@@ -101,9 +101,49 @@ class DouyinApi(
         cursor: Long = 0,
         count: Int = 50,
     ): CommentPage = withContext(Dispatchers.IO) {
-        val params = SignedParams()
+        val webPage = try {
+            loadWebComments(awemeId, cursor, count)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (cursor != 0L) throw error
+            null
+        }
+        if (webPage != null && (cursor > 0 || webPage.comments.isNotEmpty())) {
+            return@withContext webPage
+        }
+        loadMobileComments(awemeId, count)
+    }
+
+    private suspend fun loadWebComments(awemeId: String, cursor: Long, count: Int): CommentPage {
+        ensureTtwid()
+        val cookies = cookieEntries()
+        val params = commonWebParams(cookies)
             .add("aweme_id", awemeId)
             .add("cursor", cursor)
+            .add("count", count.coerceIn(1, 20))
+            .add("item_type", 0)
+            .add("insert_ids", "")
+            .add("whale_cut_token", "")
+            .add("cut_version", 1)
+        val request = requestBuilder(
+            url = "$WEB_HOST/aweme/v1/web/comment/list/?${params.sign(signer)}",
+            referer = "$WEB_HOST/video/$awemeId",
+            cookies = cookies,
+        ).get().build()
+        val response = json.decodeFromString<WebCommentListResponse>(executeText(request))
+        if (response.status_code != 0) {
+            throw ApiException(response.status_msg.orEmpty().ifBlank { "评论接口返回 ${response.status_code}" })
+        }
+        val comments = response.comments.orEmpty().mapNotNull(::mapComment).distinctBy(ShortComment::id)
+        val more = response.has_more?.let { it.booleanOrNull ?: (it.intOrNull == 1) } == true
+        return CommentPage(comments, response.cursor, more && response.cursor > cursor, response.total)
+    }
+
+    private fun loadMobileComments(awemeId: String, count: Int): CommentPage {
+        val params = SignedParams()
+            .add("aweme_id", awemeId)
+            .add("cursor", 0)
             .add("count", count.coerceIn(1, 50))
         val request = Request.Builder()
             .url("$IES_HOST/web/api/v2/comment/list/?${params.encoded()}")
@@ -121,11 +161,11 @@ class DouyinApi(
         val comments = response.comments.orEmpty()
             .mapNotNull(::mapComment)
             .distinctBy(ShortComment::id)
-        CommentPage(
+        return CommentPage(
             comments = comments,
             cursor = 0,
             hasMore = false,
-            total = comments.size.toLong(),
+            total = 0,
         )
     }
 

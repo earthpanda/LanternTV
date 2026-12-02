@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">灯塔 TV</string>
+    <string name="player_play">播放</string>
+    <string name="player_pause">暂停</string>
+    <string name="player_settings">播放设置</string>
+    <string name="player_settings_hint">按 MENU 打开播放设置</string>
+    <string name="player_comments">评论</string>
+    <string name="player_comments_count">评论 %1$d</string>
+    <string name="player_comments_loading">正在加载评论</string>
+    <string name="player_comments_empty">暂无评论</string>
+    <string name="player_comments_retry">评论加载失败，按确定重试</string>
+    <string name="player_comment_likes">%1$d 赞</string>
     <string name="search_hint">输入搜索关键词</string>
     <string name="search_confirm">确定</string>
     <string name="search_result_title">“%1$s”的搜索结果</string>
