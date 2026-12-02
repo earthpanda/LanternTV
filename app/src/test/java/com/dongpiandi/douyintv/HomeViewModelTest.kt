@@ -1,6 +1,7 @@
 package com.dongpiandi.douyintv
 
 import com.dongpiandi.douyintv.contract.DouyinContentGateway
+import com.dongpiandi.douyintv.model.LiveRoom
 import com.dongpiandi.douyintv.model.LiveRoomPage
 import com.dongpiandi.douyintv.model.ShortVideo
 import com.dongpiandi.douyintv.model.UserProfile
@@ -18,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -84,10 +86,101 @@ class HomeViewModelTest {
             advanceUntilIdle()
             assertEquals(HomeSection.LIVE, viewModel.state.value.section)
             assertFalse(viewModel.state.value.hasMore)
+            assertEquals(listOf(2), api.cancelledPages)
             viewModel.show(HomeSection.RECOMMEND)
             advanceUntilIdle()
             assertEquals(listOf(1, 2, 2, 3), api.pages)
             assertEquals(6, viewModel.state.value.cards.size)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun openingLiveJoinsItsPrefetchAndContinuesFromTheReturnedOffset() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val api = FakeGateway(itemsPerPage = 2, liveResponse = { offset ->
+                delay(100)
+                val room = LiveRoom("live-$offset", "rid", "", "", null, null, "")
+                LiveRoomPage(listOf(room), offset + 12, hasMore = offset < 24)
+            })
+            val viewModel = HomeViewModel(api, dispatcher)
+            viewModel.show(HomeSection.RECOMMEND)
+            viewModel.prefetchLive()
+            advanceTimeBy(160)
+            runCurrent()
+            assertEquals(listOf(0L), api.liveOffsets)
+            assertEquals(HomeSection.RECOMMEND, viewModel.state.value.section)
+
+            viewModel.show(HomeSection.LIVE)
+            runCurrent()
+            assertTrue(viewModel.state.value.loading)
+            assertEquals(listOf(0L), api.liveOffsets)
+            advanceTimeBy(90)
+            runCurrent()
+            assertEquals(listOf("live-0"), viewModel.state.value.cards.map { it.id })
+            assertTrue(viewModel.state.value.loading)
+            assertEquals(listOf(0L, 12L), api.liveOffsets)
+            advanceUntilIdle()
+            assertEquals(listOf(0L, 12L, 24L), api.liveOffsets)
+            assertFalse(viewModel.state.value.loading)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun liveCompletesThreeInitialPagesInTheBackgroundAndReusesThemOnEntry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val api = FakeGateway(itemsPerPage = 2, liveResponse = { offset ->
+                delay(100)
+                val room = LiveRoom("live-$offset", "rid", "", "", null, null, "")
+                LiveRoomPage(listOf(room), offset + 12, hasMore = true)
+            })
+            val viewModel = HomeViewModel(api, dispatcher)
+            viewModel.show(HomeSection.RECOMMEND)
+            viewModel.prefetchLive()
+            advanceUntilIdle()
+            assertEquals(listOf(1, 2, 3), api.pages)
+            assertEquals(listOf(0L, 12L, 24L), api.liveOffsets)
+            assertEquals(HomeSection.RECOMMEND, viewModel.state.value.section)
+
+            viewModel.show(HomeSection.LIVE)
+            assertEquals(listOf("live-0", "live-12", "live-24"), viewModel.state.value.cards.map { it.id })
+            assertFalse(viewModel.state.value.loading)
+            advanceUntilIdle()
+            assertEquals(listOf(0L, 12L, 24L), api.liveOffsets)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun failedLivePrefetchRetriesWhenOpeningTheTab() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            var fail = true
+            val api = FakeGateway(itemsPerPage = 2, liveResponse = { offset ->
+                if (fail) throw java.io.IOException()
+                LiveRoomPage(emptyList(), offset, hasMore = false)
+            })
+            val viewModel = HomeViewModel(api, dispatcher)
+            viewModel.show(HomeSection.RECOMMEND)
+            viewModel.prefetchLive()
+            advanceUntilIdle()
+            assertEquals(listOf(0L), api.liveOffsets)
+
+            fail = false
+            viewModel.show(HomeSection.LIVE)
+            advanceUntilIdle()
+            assertEquals(listOf(0L, 0L), api.liveOffsets)
+            assertFalse(viewModel.state.value.loading)
+            assertEquals(null, viewModel.state.value.error)
         } finally {
             Dispatchers.resetMain()
         }
@@ -140,8 +233,13 @@ class HomeViewModelTest {
         }
     }
 
-    private class FakeGateway(private val itemsPerPage: Int) : DouyinContentGateway by unsupportedGateway() {
+    private class FakeGateway(
+        private val itemsPerPage: Int,
+        private val liveResponse: suspend (Long) -> LiveRoomPage = { LiveRoomPage(emptyList(), it, false) },
+    ) : DouyinContentGateway by unsupportedGateway() {
         val pages = mutableListOf<Int>()
+        val cancelledPages = mutableListOf<Int>()
+        val liveOffsets = mutableListOf<Long>()
         var peakConcurrentRequests = 0
         private var concurrentRequests = 0
 
@@ -158,12 +256,18 @@ class HomeViewModelTest {
                         coverUrl = null, durationMs = 0, likeCount = 0, commentCount = 0,
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                cancelledPages += page
+                throw cancelled
             } finally {
                 concurrentRequests--
             }
         }
 
-        override suspend fun liveRoomsPage(offset: Long) = LiveRoomPage(emptyList(), offset, false)
+        override suspend fun liveRoomsPage(offset: Long): LiveRoomPage {
+            liveOffsets += offset
+            return liveResponse(offset)
+        }
     }
 }
 

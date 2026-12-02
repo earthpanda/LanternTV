@@ -3,7 +3,8 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/lantern_home_background" android:orientation="vertical" android:paddingHorizontal="68pt" android:paddingVertical="30pt"
     android:clipChildren="false" android:clipToPadding="false">
-    <FrameLayout android:layout_width="match_parent" android:layout_height="52dp">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="52dp"
+        android:layout_marginBottom="16pt">
         <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_gravity="center" android:orientation="horizontal" android:gravity="center">
             <TextView android:id="@+id/live" style="@style/LanternNav" android:text="直播" />
             <TextView android:id="@+id/douyin" style="@style/LanternNav" android:text="推荐" />

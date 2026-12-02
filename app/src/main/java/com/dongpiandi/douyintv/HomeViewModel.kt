@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +60,9 @@ internal class HomeViewModel(
 ) : ViewModel() {
     private companion object {
         val timingLogger: Logger = Logger.getLogger("LanternHttpTiming")
+        const val INITIAL_FEED_PAGES = 3
+        const val LIVE_PREFETCH_DELAY_MS = 150L
+        const val LIVE_PREFETCH_MAX_AGE_NS = 60_000_000_000L
     }
     private class Page(
         val section: HomeSection,
@@ -66,11 +70,15 @@ internal class HomeViewModel(
         var accountUid: String,
     ) {
         var state = HomePageState(section)
-        var remainingInitialPages = if (section.continuesInPlayer) 3 else 1
+        var remainingInitialPages = if (section.continuesInPlayer) INITIAL_FEED_PAGES else 1
         var recommendationPage = 1
         var cursor = 0L
         var searchId = ""
         var searchBacktrace = ""
+        var loadJob: Job? = null
+        var pendingEndIndex: Int? = null
+        var firstPageLoadedAtNs: Long? = null
+        val requestMutex = Mutex()
     }
 
     private data class Result(
@@ -89,9 +97,8 @@ internal class HomeViewModel(
     val profile = mutableProfile.asStateFlow()
     private val requestMutex = Mutex()
     private var page: Page? = null
-    private var loadJob: Job? = null
+    private var livePrefetch: Page? = null
     private var profileJob: Job? = null
-    private var pendingEndIndex: Int? = null
 
     fun refreshProfile() {
         if (profileJob?.isActive == true) return
@@ -148,25 +155,56 @@ internal class HomeViewModel(
             retryEmptyFeed()
             return
         }
+        if (section == HomeSection.LIVE) {
+            livePrefetch?.let { prefetched ->
+                val loadedAt = prefetched.firstPageLoadedAtNs
+                val expired = loadedAt != null && System.nanoTime() - loadedAt >= LIVE_PREFETCH_MAX_AGE_NS
+                if (expired || (!prefetched.state.loading && prefetched.state.cards.isEmpty())) {
+                    discardLivePrefetch()
+                }
+            }
+            livePrefetch = null
+        }
         val next = when {
             section.continuesInPlayer -> cachedFeeds.getOrPut(section) { Page(section, keyword, accountUid) }
             section in HomeSection.accountSections -> accountPages[section] ?: Page(section, keyword, accountUid)
             else -> Page(section, keyword, accountUid)
         }
-        loadJob?.cancel()
-        pendingEndIndex = null
+        val previous = page
         page = next
-        update(next, next.state.copy(loading = false))
-        if (next.remainingInitialPages > 0 && next.state.hasMore) {
+        previous?.let(::stopLoading)
+        mutableState.value = next.state
+        if (!next.state.loading && next.remainingInitialPages > 0 && next.state.hasMore) {
             load(next, next.remainingInitialPages)
         }
     }
 
     fun pauseList() {
-        loadJob?.cancel()
-        page?.let { update(it, it.state.copy(loading = false)) }
+        discardLivePrefetch()
+        page?.let(::stopLoading)
         page = null
-        pendingEndIndex = null
+    }
+
+    fun prefetchLive() {
+        if (cachedFeeds.containsKey(HomeSection.LIVE)) return
+        val live = Page(HomeSection.LIVE, keyword = "", accountUid = "")
+        cachedFeeds[HomeSection.LIVE] = live
+        livePrefetch = live
+        load(live, live.remainingInitialPages, LIVE_PREFETCH_DELAY_MS)
+    }
+
+    private fun discardLivePrefetch() {
+        val prefetched = livePrefetch ?: return
+        stopLoading(prefetched)
+        cachedFeeds.remove(HomeSection.LIVE)
+        livePrefetch = null
+    }
+
+    private fun stopLoading(page: Page) {
+        page.loadJob?.cancel()
+        page.loadJob = null
+        page.pendingEndIndex = null
+        update(page, page.state.copy(loading = false))
     }
 
     fun retryEmptyFeed() {
@@ -181,7 +219,7 @@ internal class HomeViewModel(
         if (!active.state.hasMore || lastSeenIndex < 0) return
         if (active.state.loading) {
             if (active.remainingInitialPages > 0) {
-                pendingEndIndex = maxOf(pendingEndIndex ?: lastSeenIndex, lastSeenIndex)
+                active.pendingEndIndex = maxOf(active.pendingEndIndex ?: lastSeenIndex, lastSeenIndex)
             }
             return
         }
@@ -197,20 +235,31 @@ internal class HomeViewModel(
         else -> 1
     }
 
-    private fun load(active: Page, count: Int) {
+    private fun load(active: Page, count: Int, delayMs: Long = 0) {
         update(active, active.state.copy(loading = true, error = null, loginExpired = false, noNewCards = false))
-        loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+        active.loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
+                if (delayMs > 0) delay(delayMs)
                 var batchSize = count
                 do {
                     for (index in 1..batchSize) {
                         val started = System.nanoTime()
                         val oldCards = active.state.cards
-                        val result = requestMutex.withLock { fetch(active) }
+                        val mutex = if (active.section.continuesInPlayer) active.requestMutex else requestMutex
+                        val result = mutex.withLock {
+                            if (delayMs > 0 && active.remainingInitialPages == INITIAL_FEED_PAGES) {
+                                fetchPrefetchedFirstPage(active)
+                            } else {
+                                fetch(active)
+                            }
+                        }
                         val cards = withContext(mappingDispatcher) {
                             appendUniqueFeedItems(oldCards, result.cards) { it.id }
                         }
                         coroutineContext.ensureActive()
+                        if (active === livePrefetch && active.firstPageLoadedAtNs == null) {
+                            active.firstPageLoadedAtNs = System.nanoTime()
+                        }
                         active.cursor = result.cursor
                         active.searchId = result.searchId
                         active.searchBacktrace = result.searchBacktrace
@@ -224,8 +273,8 @@ internal class HomeViewModel(
                         }
                         if (!result.hasMore) break
                     }
-                    val endIndex = pendingEndIndex
-                    pendingEndIndex = null
+                    val endIndex = active.pendingEndIndex
+                    active.pendingEndIndex = null
                     val continuePaging = endIndex != null && active.state.hasMore && nearEnd(active, endIndex)
                     batchSize = if (continuePaging) pagesToRequest(active) else 0
                 } while (batchSize > 0)
@@ -233,7 +282,7 @@ internal class HomeViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                pendingEndIndex = null
+                active.pendingEndIndex = null
                 update(active, active.state.copy(loading = false,
                     error = error.message ?: "网络或平台暂不可用",
                     loginExpired = error is DouyinSessionExpiredException))
@@ -246,17 +295,33 @@ internal class HomeViewModel(
         if (this.page === page) mutableState.value = state
     }
 
+    private suspend fun fetchPrefetchedFirstPage(active: Page): Result {
+        val result = try {
+            fetch(active)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (page !== active) throw error
+            return fetch(active)
+        }
+        return if (page === active && result.cards.isEmpty()) fetch(active) else result
+    }
+
+    private suspend fun fetchLive(cursor: Long): Result {
+        val response = api.liveRoomsPage(cursor)
+        val next = nextLivePageOffset(cursor, response.nextOffset, response.hasMore, response.rooms.size)
+        val cards = response.rooms.map {
+            CardItem(it.id, it.title, it.ownerName, it.coverUrl, "", liveRoom = it, live = true)
+        }
+        return Result(cards, hasMore = next != null, cursor = next ?: cursor)
+    }
+
     private suspend fun fetch(page: Page): Result = when (page.section) {
         HomeSection.RECOMMEND -> {
             val items = api.recommendations(page.recommendationPage)
             Result(items.mapNotNull(::cardForVideo), hasMore = true)
         }
-        HomeSection.LIVE -> {
-            val response = api.liveRoomsPage(page.cursor)
-            val next = nextLivePageOffset(page.cursor, response.nextOffset, response.hasMore, response.rooms.size)
-            Result(response.rooms.map { CardItem(it.id, it.title, it.ownerName, it.coverUrl, "", liveRoom = it, live = true) },
-                hasMore = next != null, cursor = next ?: page.cursor)
-        }
+        HomeSection.LIVE -> fetchLive(page.cursor)
         HomeSection.SEARCH -> {
             val response = api.search(page.keyword, page.cursor, page.searchId, page.searchBacktrace)
             check(!response.verificationRequired) { "搜索需要平台安全验证" }

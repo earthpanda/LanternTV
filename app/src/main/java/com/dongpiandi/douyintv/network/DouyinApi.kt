@@ -20,6 +20,7 @@ import com.dongpiandi.douyintv.model.VideoPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,10 +30,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -53,6 +57,7 @@ class DouyinApi(
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
+        .eventListenerFactory { call -> call.request().tag(FeedHttpTiming::class.java) ?: EventListener.NONE }
         .build()
     private val ttwidMutex = Mutex()
     private val selfUidMutex = Mutex()
@@ -68,8 +73,8 @@ class DouyinApi(
     @Volatile
     private var csrfTokenExpiresAtMs = 0L
 
-    suspend fun loadShortVideos(page: Int): List<ShortVideo> = withContext(Dispatchers.IO) {
-        val params = commonWebParams()
+    suspend fun loadShortVideos(page: Int): List<ShortVideo> = loadFeed("recommend", page, buildRequest = { cookies ->
+        val params = commonWebParams(cookies)
             .add("count", 20)
             .add("tag_id", "")
             .add("Seo-Flag", 0)
@@ -78,11 +83,12 @@ class DouyinApi(
                 "awemePcRecRawData",
                 """{"is_xigua_user":0,"danmaku_switch_status":0,"is_client":false}""",
             )
-        val request = requestBuilder(
+        requestBuilder(
             url = "$WEB_HOST/aweme/v1/web/channel/feed/?${params.sign(signer)}",
             referer = "$WEB_HOST/discover",
+            cookies = cookies,
         ).get().build()
-        val body = executeText(request)
+    }) { body ->
         val response = json.decodeFromString<ChannelFeedResponse>(body)
         if (response.status_code != 0) {
             throw ApiException(response.status_msg ?: "短视频接口返回 ${response.status_code}")
@@ -845,33 +851,38 @@ class DouyinApi(
 
     suspend fun loadLiveRooms(): List<LiveRoom> = loadLiveRoomsPage(0).rooms
 
-    suspend fun loadLiveRoomsPage(offset: Long = 0): LiveRoomPage = withContext(Dispatchers.IO) {
+    suspend fun loadLiveRoomsPage(offset: Long = 0): LiveRoomPage {
         val requestedOffset = offset.coerceAtLeast(0)
-        val params = commonLiveParams()
-            .add("request_tag_from", "web")
-            .add("need_map", 1)
-            .add("liveid", 1)
-            .add("is_draw", 1)
-            .add("inner_from_drawer", 0)
-            .add("custom_count", 50)
-            .add("count", 50)
-            .add("offset", requestedOffset)
-            .add("action", "load_more")
-            .add("action_type", "loadmore")
-            .add("enter_source", "web_homepage_hot_web_live_card")
-            .add("source_key", "web_homepage_hot_web_live_card")
-            .add("is_ssr", "true")
-            .add("maxtime", 0)
-        val request = requestBuilder(
-            url = "$LIVE_HOST/webcast/feed/?${params.sign(signer)}",
-            referer = "$LIVE_HOST/",
-        ).get().build()
-        val response = json.decodeFromString<LiveFeedResponse>(executeText(request))
-        if (response.status_code != 0) {
-            throw ApiException("直播列表接口返回 ${response.status_code}")
+        val count = if (requestedOffset == 0L) 12 else 50
+        return loadFeed("live", requestedOffset, buildRequest = { cookies ->
+            val params = commonLiveParams()
+                .add("request_tag_from", "web")
+                .add("need_map", 1)
+                .add("liveid", 1)
+                .add("is_draw", 1)
+                .add("inner_from_drawer", 0)
+                .add("custom_count", count)
+                .add("count", count)
+                .add("offset", requestedOffset)
+                .add("action", "load_more")
+                .add("action_type", "loadmore")
+                .add("enter_source", "web_homepage_hot_web_live_card")
+                .add("source_key", "web_homepage_hot_web_live_card")
+                .add("is_ssr", "true")
+                .add("maxtime", 0)
+            requestBuilder(
+                url = "$LIVE_HOST/webcast/feed/?${params.sign(signer)}",
+                referer = "$LIVE_HOST/",
+                cookies = cookies,
+            ).get().build()
+        }) { body ->
+            val response = json.decodeFromString<LiveFeedResponse>(body)
+            if (response.status_code != 0) {
+                throw ApiException("直播列表接口返回 ${response.status_code}")
+            }
+            val rooms = response.data.mapNotNull { it.data }.mapNotNull(::mapLiveRoom).distinctBy { it.id }
+            LiveRoomPage(rooms, requestedOffset + response.data.size, response.data.isNotEmpty())
         }
-        val rooms = response.data.mapNotNull { it.data }.mapNotNull(::mapLiveRoom).distinctBy { it.id }
-        LiveRoomPage(rooms, requestedOffset + response.data.size, response.data.isNotEmpty())
     }
 
     suspend fun resolveLiveRoom(room: LiveRoom): LivePlayback = withContext(Dispatchers.IO) {
@@ -936,7 +947,7 @@ class DouyinApi(
         }
     }
 
-    private fun commonWebParams(): SignedParams = SignedParams().apply {
+    private fun commonWebParams(cookies: Map<String, String> = cookieEntries()): SignedParams = SignedParams().apply {
         add("device_platform", "webapp")
         add("aid", 6383)
         add("channel", "channel_pc_web")
@@ -966,10 +977,10 @@ class DouyinApi(
         add("effective_type", "4g")
         add("round_trip_time", 0)
         add("webid", identityStore.webId)
-        add("uifid", uifidValue())
+        add("uifid", cookies["UIFID"] ?: identityStore.uifid)
         add("verifyFp", identityStore.verifyFp)
         add("fp", identityStore.verifyFp)
-        add("msToken", sessionCookieValue("msToken") ?: identityStore.msToken)
+        add("msToken", cookies["msToken"] ?: identityStore.msToken)
     }
 
     private fun commonLiveParams(): SignedParams = SignedParams().apply {
@@ -1000,6 +1011,7 @@ class DouyinApi(
         referer: String,
         cookieOverride: String? = null,
         fetchSite: String = "same-origin",
+        cookies: Map<String, String> = cookieEntries(),
     ): Request.Builder {
         val builder = Request.Builder()
             .url(url)
@@ -1007,7 +1019,7 @@ class DouyinApi(
             .header("Accept", "application/json, text/plain, */*")
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             .header("Referer", referer)
-            .header("uifid", uifidValue())
+            .header("uifid", cookies["UIFID"] ?: identityStore.uifid)
             .header("x-tt-argus", "1")
             .header("sec-fetch-site", fetchSite)
             .header("sec-fetch-mode", "cors")
@@ -1017,7 +1029,7 @@ class DouyinApi(
             .header("priority", "u=1, i")
             .header("pragma", "no-cache")
             .header("cache-control", "no-cache")
-        val cookie = cookieOverride ?: mergedCookie(identityStore.ttwid())
+        val cookie = cookieOverride ?: mergedCookie(identityStore.ttwid(), cookies)
         if (cookie.isNotBlank()) builder.header("Cookie", cookie)
         return builder
     }
@@ -1088,8 +1100,8 @@ class DouyinApi(
         }
     }
 
-    private fun mergedCookie(ttwid: String?): String {
-        val entries = cookieEntries()
+    private fun mergedCookie(ttwid: String?, cookies: Map<String, String> = cookieEntries()): String {
+        val entries = LinkedHashMap(cookies)
         if (!ttwid.isNullOrBlank() && "ttwid" !in entries) entries["ttwid"] = ttwid
         if ("UIFID_TEMP" !in entries && "UIFID" !in entries) {
             entries["UIFID_TEMP"] = identityStore.uifid
@@ -1122,11 +1134,44 @@ class DouyinApi(
                 .orEmpty()
         }.getOrDefault("")
 
-    private fun sessionCookieValue(name: String): String? =
-        cookieEntries()[name]?.takeIf(String::isNotBlank)
-
-    private fun uifidValue(): String =
-        sessionCookieValue("UIFID") ?: identityStore.uifid
+    private suspend fun <T> loadFeed(
+        name: String,
+        position: Number,
+        buildRequest: (Map<String, String>) -> Request,
+        parse: (String) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        val started = System.nanoTime()
+        val timing = FeedHttpTiming()
+        val request = buildRequest(cookieEntries()).newBuilder()
+            .tag(FeedHttpTiming::class.java, timing)
+            .build()
+        val prepared = System.nanoTime()
+        val call = client.newCall(request)
+        call.timeout().timeout(30, TimeUnit.SECONDS)
+        try {
+            val (response, body, bodyReadMs) = call.awaitFeedResponse()
+            val received = System.nanoTime()
+            ensureActive()
+            validateTextResponse(response, body)
+            val cookiesSaved = System.nanoTime()
+            val result = parse(body)
+            val finished = System.nanoTime()
+            Log.i("LanternHttpTiming", "$name position=$position " +
+                "prepareMs=${(prepared - started) / 1_000_000} ${timing.summary()} " +
+                "httpMs=${(received - prepared) / 1_000_000} " +
+                "bodyMs=$bodyReadMs " +
+                "cookiesMs=${(cookiesSaved - received) / 1_000_000} " +
+                "parseMs=${(finished - cookiesSaved) / 1_000_000} protocol=${response.protocol}")
+            result
+        } catch (cancelled: CancellationException) {
+            Log.i("LanternHttpTiming", "$name position=$position cancelledMs=${(System.nanoTime() - started) / 1_000_000}")
+            throw cancelled
+        } catch (error: IOException) {
+            Log.i("LanternHttpTiming", "$name position=$position failedMs=${(System.nanoTime() - started) / 1_000_000}")
+            if (error is InterruptedIOException) throw ApiException("列表请求超时，请稍后重试")
+            throw ApiException("网络连接失败，请检查网络后重试")
+        }
+    }
 
     private fun parseCookieHeader(header: String): List<Pair<String, String>> =
         header.split(';').mapNotNull { part ->
@@ -1158,17 +1203,7 @@ class DouyinApi(
         try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    if (checkSession && response.code == 401) throw DouyinSessionExpiredException()
-                    if (request.method == "POST" && response.code in 400..499) {
-                        invalidateCsrfToken()
-                    }
-                    throw ApiException("网络请求失败：HTTP ${response.code}")
-                }
-                persistResponseCookies(response)
-                if (body.isBlank() && !allowEmpty) {
-                    throw ApiException(emptyMessage)
-                }
+                validateTextResponse(response, body, emptyMessage, allowEmpty, checkSession, request.method == "POST")
                 return body
             }
         } catch (error: ApiException) {
@@ -1179,7 +1214,24 @@ class DouyinApi(
         }
     }
 
-    private fun persistResponseCookies(response: okhttp3.Response) {
+    private fun validateTextResponse(
+        response: Response,
+        body: String,
+        emptyMessage: String = "接口返回为空，请稍后重试",
+        allowEmpty: Boolean = false,
+        checkSession: Boolean = false,
+        invalidateCsrfOnError: Boolean = false,
+    ) {
+        if (!response.isSuccessful) {
+            if (checkSession && response.code == 401) throw DouyinSessionExpiredException()
+            if (invalidateCsrfOnError && response.code in 400..499) invalidateCsrfToken()
+            throw ApiException("网络请求失败：HTTP ${response.code}")
+        }
+        persistResponseCookies(response)
+        if (body.isBlank() && !allowEmpty) throw ApiException(emptyMessage)
+    }
+
+    private fun persistResponseCookies(response: Response) {
         val rawCookies = response.headers.values("Set-Cookie")
         if (rawCookies.isEmpty()) return
         val runtimeCookies = rawCookies.filterNot { header ->

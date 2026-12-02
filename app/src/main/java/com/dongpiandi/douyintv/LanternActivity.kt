@@ -100,6 +100,8 @@ class LanternActivity : DesignPointsActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        homeViewModel.show(section)
+        homeViewModel.prefetchLive()
         binding = ActivityLanternBinding.inflate(layoutInflater)
         setContentView(binding.root)
         accountLoginPanel = AccountLoginPanel(
