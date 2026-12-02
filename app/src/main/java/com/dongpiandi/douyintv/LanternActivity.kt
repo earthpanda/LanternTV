@@ -216,12 +216,6 @@ internal class VideoAdapter(private val onClick: (Int) -> Unit) : RecyclerView.A
                 view.pivotX = (right - left) / 2f
                 view.pivotY = (bottom - top).toFloat()
             }
-            holder.binding.root.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
-                val height = ((right - left) * 9f / 16f).toInt()
-                if (height > 0 && tile.layoutParams.height != height) {
-                    tile.layoutParams = tile.layoutParams.apply { this.height = height }
-                }
-            }
             holder.binding.root.setOnFocusChangeListener { _, focused ->
                 tile.animate().cancel()
                 tile.animate().scaleX(if (focused) 1.05f else 1f).scaleY(if (focused) 1.05f else 1f)
@@ -258,13 +252,6 @@ internal class AccountVideoAdapter(private val onClick: (Int) -> Unit) : Recycle
                 holder.binding.tile.animate().cancel()
                 holder.binding.tile.animate().scaleX(if (focused) 1.05f else 1f).scaleY(if (focused) 1.05f else 1f)
                     .translationZ(if (focused) 8f * holder.binding.root.resources.displayMetrics.density else 0f).setDuration(170).start()
-            }
-            holder.binding.root.addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
-                val width = right - left
-                val height = (width * 9f / 16f).toInt()
-                if (width > 0 && holder.binding.tile.layoutParams.height != height) {
-                    holder.binding.tile.layoutParams = holder.binding.tile.layoutParams.apply { this.height = height }
-                }
             }
         }
     override fun getItemCount() = data.size
