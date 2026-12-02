@@ -32,8 +32,12 @@
             <TextView android:id="@+id/liked" style="@style/LanternNav" android:text="喜欢" />
             <TextView android:id="@+id/favorites" style="@style/LanternNav" android:text="收藏" />
             <TextView android:id="@+id/history" style="@style/LanternNav" android:text="最近观看" />
-            <TextView android:id="@+id/later" style="@style/LanternNav" android:text="稍后观看" />
-            <TextView android:id="@+id/account_settings" style="@style/LanternNav" android:text="设置" />
+            <TextView android:id="@+id/later" style="@style/LanternNav"
+                android:nextFocusRight="@id/account_logout" android:text="稍后观看" />
+            <Space android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />
+            <TextView android:id="@+id/account_logout" style="@style/LanternNav"
+                android:layout_marginStart="14pt" android:layout_marginEnd="0pt"
+                android:nextFocusLeft="@id/later" android:text="@string/account_logout" />
         </LinearLayout>
     </LinearLayout>
     <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginVertical="12dp" android:textColor="#DDFFFFFF" android:textSize="16sp" />

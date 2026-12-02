@@ -24,6 +24,8 @@
     <string name="account_login_sms_enter_code">请输入短信验证码</string>
     <string name="account_profile_retry">资料加载失败，按确认键重试</string>
 
+    <string name="account_logout">退出登录</string>
+
     <style name="LanternLoginStepRow">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>

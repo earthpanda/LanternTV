@@ -129,7 +129,7 @@ class LanternActivity : DesignPointsActivity() {
         binding.list.adapter = adapter
         binding.liveList.adapter = liveAdapter
         val entryControls = setOf(binding.live, binding.douyin, binding.mine, binding.search,
-            binding.works, binding.liked, binding.favorites, binding.history, binding.later, binding.accountSettings)
+            binding.works, binding.liked, binding.favorites, binding.history, binding.later, binding.accountLogout)
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             if (oldFocus != null && oldFocus in entryControls && newFocus != null &&
                 activeGrid.findFocus() === newFocus) {
@@ -169,11 +169,7 @@ class LanternActivity : DesignPointsActivity() {
         binding.history.setOnClickListener { section = Section.HISTORY; load() }
         binding.works.setOnClickListener { section = Section.WORKS; load() }
         binding.liked.setOnClickListener { section = Section.LIKED; load() }
-        binding.accountSettings.setOnClickListener {
-            android.app.AlertDialog.Builder(this).setTitle("账号设置")
-                .setItems(arrayOf("重新登录")) { _, _ -> requireAccountLogin() }
-                .setNegativeButton("关闭", null).show()
-        }
+        binding.accountLogout.setOnClickListener { requireAccountLogin() }
         binding.douyin.requestFocus()
         binding.live.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.LIVE) }
         binding.douyin.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.RECOMMEND) }
