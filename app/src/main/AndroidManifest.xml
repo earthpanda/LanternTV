@@ -39,7 +39,6 @@
 
         <activity android:name=".TvPlayerActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AuthorActivity" android:exported="false" android:screenOrientation="landscape" />
-        <activity android:name=".LoginActivity" android:exported="false" android:screenOrientation="landscape" />
     </application>
 
 </manifest>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="account_login_title">用抖音 App 扫码登录</string>
+    <string name="account_login_step_one">打开手机上的「抖音」App</string>
+    <string name="account_login_step_two">点首页右上角的搜索，再点扫一扫</string>
+    <string name="account_login_step_three">扫描右侧二维码，在手机上确认登录</string>
+    <string name="account_login_qr">抖音登录二维码</string>
+    <string name="account_login_loading">正在获取二维码…</string>
+    <string name="account_login_refresh_countdown">%1$d 秒后刷新</string>
+    <string name="account_login_scanned">已扫码，请在手机上确认</string>
+    <string name="account_login_retry">获取失败，按确认键重试</string>
+    <string name="account_login_verify">按确认键继续安全验证</string>
+    <string name="account_profile_retry">资料加载失败，按确认键重试</string>
+
+    <style name="LanternLoginStepRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">16pt</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+    <style name="LanternLoginStepNumber">
+        <item name="android:layout_width">42pt</item>
+        <item name="android:layout_height">42pt</item>
+        <item name="android:layout_marginEnd">20pt</item>
+        <item name="android:background">@drawable/lantern_login_step_background</item>
+        <item name="android:gravity">center</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textColor">@color/lantern_home_foreground</item>
+        <item name="android:textSize">21pt</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="LanternLoginStepText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textColor">@color/lantern_home_foreground</item>
+        <item name="android:textSize">24pt</item>
+    </style>
+</resources>

@@ -766,7 +766,12 @@ class DouyinApi(
             url = "$WEB_HOST/aweme/v1/web/user/profile/self/?" + params.sign(signer),
             referer = "$WEB_HOST/user/self",
         ).get().build()
-        val response = json.decodeFromString<UserProfileResponse>(executeText(request))
+        val response = json.decodeFromString<UserProfileResponse>(
+            executeText(request, checkSession = true),
+        )
+        if (isSelfProfileSessionExpired(response.status_code, response.status_msg)) {
+            throw DouyinSessionExpiredException()
+        }
         if (response.status_code != 0) {
             throw ApiException(response.status_msg ?: "账号资料接口返回 ${response.status_code}")
         }
@@ -1148,11 +1153,13 @@ class DouyinApi(
         request: Request,
         emptyMessage: String = "接口返回为空，请稍后重试",
         allowEmpty: Boolean = false,
+        checkSession: Boolean = false,
     ): String {
         try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    if (checkSession && response.code == 401) throw DouyinSessionExpiredException()
                     if (request.method == "POST" && response.code in 400..499) {
                         invalidateCsrfToken()
                     }
@@ -1398,3 +1405,12 @@ internal fun accountUidParam(uid: String): String =
         .joinToString("") { byte -> "%02x".format(byte) }
 
 class ApiException(message: String) : Exception(message)
+
+internal class DouyinSessionExpiredException : Exception("抖音登录已失效")
+
+internal fun isSelfProfileSessionExpired(code: Int, message: String?): Boolean {
+    if (code == 8 || code == 401) return true
+    if (code == 0 || message == null) return false
+    return listOf("未登录", "请先登录", "请重新登录", "登录已过期", "登录状态已失效", "登录状态失效")
+        .any(message::contains)
+}

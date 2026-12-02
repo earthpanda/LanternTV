@@ -139,3 +139,35 @@ internal const val DESKTOP_LOGIN_JS = """
       define(Screen.prototype, 'availHeight', 720);
     })();
 """
+
+internal const val READ_LOGIN_QR_JS = """
+    (hasQr) => {
+      const qr = document.querySelector('#douyin_login_comp_scan_code_qrcode') ||
+        document.querySelector('[data-e2e="qrcode-login-container"]');
+      const modal = qr?.closest('.douyin_login_new_class') ||
+        document.querySelector('.douyin_login_new_class') || qr;
+      if (!modal) return { state: 'loading' };
+      const text = modal.innerText || '';
+      if (/安全验证|完成验证/.test(text) && !/扫码登录/.test(text)) return { state: 'verify' };
+      if (/已扫码|已扫描|手机上确认|手机确认登录/.test(text)) return { state: 'scanned' };
+      if (/二维码已过期|二维码已失效/.test(text)) return { state: 'expired' };
+      if (hasQr) return { state: 'ready' };
+      if (!qr) return { state: 'loading' };
+      const images = qr.matches('img, canvas') ? [qr] : qr.querySelectorAll('img, canvas');
+      for (const image of images) {
+        const width = image.naturalWidth || image.width;
+        const height = image.naturalHeight || image.height;
+        if (width < 100 || width !== height || !image.getClientRects().length) continue;
+        try {
+          if (image.tagName === 'CANVAS') return { state: 'ready', image: image.toDataURL() };
+          if (image.src.startsWith('data:image/')) return { state: 'ready', image: image.src };
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          canvas.getContext('2d').drawImage(image, 0, 0);
+          return { state: 'ready', image: canvas.toDataURL() };
+        } catch (_) {}
+      }
+      return { state: 'loading' };
+    }
+"""

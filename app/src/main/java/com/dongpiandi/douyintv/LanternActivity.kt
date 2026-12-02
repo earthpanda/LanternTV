@@ -3,7 +3,10 @@ package com.dongpiandi.douyintv
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
@@ -14,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.dongpiandi.douyintv.model.ShortVideo
 import com.dongpiandi.douyintv.model.LiveRoom
+import com.dongpiandi.douyintv.network.DouyinSessionExpiredException
 
 internal enum class Source(val label: String) { DOUYIN("抖音") }
 internal data class CardItem(val id: String, val title: String, val author: String, val cover: String?, val url: String,
@@ -28,7 +32,10 @@ internal object PlaybackQueue {
 
 class LanternActivity : DesignPointsActivity() {
     private lateinit var binding: ActivityLanternBinding
+    private lateinit var accountLoginPanel: AccountLoginPanel
     private var loadJob: Job? = null
+    private var profileJob: Job? = null
+    private var accountSelected = false
     private var cards = emptyList<CardItem>()
     private var openRecommendationOnFirstLoad = true
     private val adapter = VideoAdapter(::playCard)
@@ -46,6 +53,15 @@ class LanternActivity : DesignPointsActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityLanternBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        accountLoginPanel = AccountLoginPanel(
+            binding.accountLogin,
+            (application as DouyinTvApplication).container.sessionStore,
+            onSignedIn = {
+                binding.mine.requestFocus()
+                refreshAccount()
+            },
+            onActionHidden = { binding.mine.requestFocus() },
+        )
         PageLoadingIndicator(this, binding.status)
         binding.list.configureContentGrid()
         binding.list.adapter = adapter
@@ -61,11 +77,18 @@ class LanternActivity : DesignPointsActivity() {
         openRecommendationOnFirstLoad = savedInstanceState == null
         binding.douyin.setOnClickListener {
             openRecommendationOnFirstLoad = false
-            if (section == Section.RECOMMEND && cards.isNotEmpty()) adapter.open(0) else { section = Section.RECOMMEND; load() }
+            if (!accountSelected && section == Section.RECOMMEND && cards.isNotEmpty()) adapter.open(0) else selectFeed(Section.RECOMMEND)
         }
         binding.search.setOnClickListener { openRecommendationOnFirstLoad = false; showSearch() }
-        binding.live.setOnClickListener { openRecommendationOnFirstLoad = false; section = Section.LIVE; load() }
-        binding.mine.setOnClickListener { openRecommendationOnFirstLoad = false; showAccount() }
+        binding.live.setOnClickListener { openRecommendationOnFirstLoad = false; selectFeed(Section.LIVE) }
+        binding.mine.setOnClickListener {
+            if (!accountSelected) selectAccount()
+            else if (accountState != AccountState.SIGN_IN) refreshAccount()
+        }
+        binding.accountRetry.setOnClickListener {
+            binding.mine.requestFocus()
+            refreshAccount()
+        }
         binding.favorites.setOnClickListener { section = Section.FAVORITES; load() }
         binding.later.setOnClickListener { section = Section.LATER; load() }
         binding.history.setOnClickListener { section = Section.HISTORY; load() }
@@ -73,12 +96,14 @@ class LanternActivity : DesignPointsActivity() {
         binding.liked.setOnClickListener { section = Section.LIKED; load() }
         binding.accountSettings.setOnClickListener {
             android.app.AlertDialog.Builder(this).setTitle("账号设置")
-                .setItems(arrayOf("重新登录")) { _, _ -> startActivity(Intent(this, LoginActivity::class.java)) }
+                .setItems(arrayOf("重新登录")) { _, _ -> requireAccountLogin() }
                 .setNegativeButton("关闭", null).show()
         }
         binding.more.setOnClickListener { loadMore() }
-        binding.refresh.setOnClickListener { openRecommendationOnFirstLoad = false; load() }
-        binding.login.setOnClickListener { startActivity(Intent(this, LoginActivity::class.java)) }
+        binding.refresh.setOnClickListener {
+            openRecommendationOnFirstLoad = false
+            if (accountSelected) refreshAccount() else load()
+        }
         binding.douyin.requestFocus()
         load()
     }
@@ -87,12 +112,24 @@ class LanternActivity : DesignPointsActivity() {
         setIntent(intent)
         openRecommendationOnFirstLoad = false
         when (intent.getStringExtra("open_tab")) {
-            "live" -> { section = Section.LIVE; load() }
+            "live" -> selectFeed(Section.LIVE)
             "search" -> showSearch()
-            "mine" -> showAccount()
-            "recommend" -> { if (section != Section.RECOMMEND) { section = Section.RECOMMEND; load() } }
+            "mine" -> { selectAccount(); binding.mine.requestFocus() }
+            "recommend" -> selectFeed(Section.RECOMMEND)
         }
         intent.removeExtra("open_tab")
+    }
+    override fun onResume() {
+        super.onResume()
+        if (binding.accountLogin.root.isVisible) accountLoginPanel.resume()
+    }
+    override fun onStop() {
+        accountLoginPanel.pause()
+        super.onStop()
+    }
+    override fun onDestroy() {
+        accountLoginPanel.stop()
+        super.onDestroy()
     }
     private enum class Section { RECOMMEND, SEARCH, LIVE, FAVORITES, LATER, HISTORY, WORKS, LIKED }
     private var section = Section.RECOMMEND
@@ -103,32 +140,99 @@ class LanternActivity : DesignPointsActivity() {
     private var searchBacktrace = ""
     private var recommendationPage = 1
     private var accountUid = ""
-    private var showAccountTabs = false
+    private enum class AccountState { CHECKING, SIGN_IN, PROFILE, RETRY }
+    private var accountState = AccountState.CHECKING
+    private var accountSection = Section.HISTORY
+    private val showAccountTabs get() = accountSelected && accountState == AccountState.PROFILE
+    private fun showActiveGrid() {
+        val requiresLogin = accountSelected && accountState == AccountState.SIGN_IN
+        binding.accountTabs.isVisible = showAccountTabs
+        binding.accountLoading.isVisible = accountSelected && accountState == AccountState.CHECKING
+        binding.accountRetry.isVisible = accountSelected && accountState == AccountState.RETRY
+        binding.list.visibility = if (!accountSelected || showAccountTabs) View.VISIBLE else View.INVISIBLE
+        binding.accountLogin.root.isVisible = requiresLogin
+        if (requiresLogin && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            accountLoginPanel.resume()
+        } else {
+            accountLoginPanel.pause()
+        }
+    }
+    private fun selectAccount() {
+        if (accountSelected) return
+        openRecommendationOnFirstLoad = false
+        accountSelected = true
+        binding.douyin.isSelected = false
+        binding.live.isSelected = false
+        binding.search.isSelected = false
+        binding.mine.isSelected = true
+        binding.more.isVisible = false
+        refreshAccount()
+    }
+    private fun selectFeed(target: Section) {
+        profileJob?.cancel()
+        accountSelected = false
+        section = target
+        load()
+    }
     private fun showSearch() {
         val input = android.widget.EditText(this).apply { setSingleLine(); hint = "搜索视频"; setText(keyword) }
         android.app.AlertDialog.Builder(this).setTitle("搜索抖音").setView(input)
-            .setNegativeButton("取消", null).setPositiveButton("搜索") { _, _ -> keyword = input.text.toString().trim(); if (keyword.isNotEmpty()) { section = Section.SEARCH; load() } }.show()
+            .setNegativeButton("取消", null).setPositiveButton("搜索") { _, _ -> keyword = input.text.toString().trim(); if (keyword.isNotEmpty()) selectFeed(Section.SEARCH) }.show()
     }
-    private fun showAccount() {
-        showAccountTabs = true; updateAccountTabs()
+    private fun refreshAccount() {
+        if (profileJob?.isActive == true) return
+        loadJob?.cancel()
+        hasMore = false
+        binding.status.text = ""
         val container = (application as DouyinTvApplication).container
-        if (!container.content.hasSession()) { binding.status.text = "请先登录抖音账号"; startActivity(Intent(this, LoginActivity::class.java)); return }
-        binding.status.text = "正在读取账号资料…"
-        lifecycleScope.launch {
+        accountState = AccountState.CHECKING
+        showActiveGrid()
+        profileJob = lifecycleScope.launch {
             try {
-                val profile = container.content.selfProfile(); accountUid = profile.secUid
+                if (!container.content.hasSession()) {
+                    accountState = AccountState.SIGN_IN
+                    showActiveGrid()
+                    return@launch
+                }
+                val profile = container.content.selfProfile()
+                if (!accountSelected) return@launch
+                accountUid = profile.secUid
                 binding.accountAvatar.load(profile.avatarUrl) { transformations(coil.transform.CircleCropTransformation()) }
                 binding.accountInfo.text = profile.nickname.ifBlank { "抖音用户" }
                 binding.accountSignature.text = profile.signature.ifBlank { "记录美好生活" }
                 binding.accountFollowing.text = "${profile.followingCount}\n关注"
                 binding.accountFollowers.text = "${profile.followerCount}\n粉丝"
                 binding.accountLikes.text = "${profile.totalFavorited}\n获赞"
-                section = Section.HISTORY; load()
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { binding.status.text = "账号资料加载失败：${e.message ?: "请重试"}" }
+                accountState = AccountState.PROFILE
+                section = accountSection
+                load()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: DouyinSessionExpiredException) {
+                if (accountSelected) requireAccountLogin()
+            } catch (_: Exception) {
+                if (accountSelected) {
+                    accountState = AccountState.RETRY
+                    showActiveGrid()
+                }
+            }
         }
     }
-    private fun updateAccountTabs() { binding.accountTabs.visibility = if (showAccountTabs) android.view.View.VISIBLE else android.view.View.GONE }
+
+    private fun requireAccountLogin() {
+        binding.mine.requestFocus()
+        val container = (application as DouyinTvApplication).container
+        container.sessionStore.clearDouyinLogin()
+        loadJob?.cancel()
+        hasMore = false
+        cards = emptyList()
+        accountAdapter.submit(cards)
+        accountUid = ""
+        accountSection = Section.HISTORY
+        accountState = AccountState.SIGN_IN
+        binding.status.text = ""
+        showActiveGrid()
+    }
     private fun load() {
         loadJob?.cancel()
         loadJob = null
@@ -137,7 +241,8 @@ class LanternActivity : DesignPointsActivity() {
         binding.search.isSelected = section == Section.SEARCH
         binding.mine.isSelected = section in setOf(Section.FAVORITES, Section.LATER, Section.HISTORY, Section.WORKS, Section.LIKED)
         cursor = 0; searchId = ""; searchBacktrace = ""; recommendationPage = 1; hasMore = false
-        showAccountTabs = section in setOf(Section.FAVORITES, Section.LATER, Section.HISTORY, Section.WORKS, Section.LIKED); updateAccountTabs()
+        if (showAccountTabs) accountSection = section
+        showActiveGrid()
         binding.works.isSelected = section == Section.WORKS
         binding.favorites.isSelected = section == Section.FAVORITES
         binding.history.isSelected = section == Section.HISTORY

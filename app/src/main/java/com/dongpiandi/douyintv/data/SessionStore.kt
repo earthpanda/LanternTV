@@ -62,6 +62,7 @@ class SessionStore(context: Context) {
 
     fun hasSession(): Boolean = cookieHeader() != null
 
+    @Synchronized
     fun clear() {
         preferences.edit().clear().apply()
         runCatching {
