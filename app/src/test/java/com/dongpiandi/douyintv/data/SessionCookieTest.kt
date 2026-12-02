@@ -84,6 +84,27 @@ class SessionCookieTest {
     }
 
     @Test
+    fun serverTokenRotationUpdatesTheSessionThatMadeTheRequest() {
+        val sent = "sessionid=active; msToken=first"
+        val merged = SessionCookie.mergeRuntime(
+            stored = "sessionid=active; msToken=second",
+            fresh = "msToken=third",
+            expectedSession = SessionCookie.loginSessionFingerprint(sent),
+        )
+        assertEquals("sessionid=active; msToken=third", merged)
+    }
+
+    @Test
+    fun lateServerResponseCannotUpdateANewLogin() {
+        val merged = SessionCookie.mergeRuntime(
+            stored = "sessionid=new; msToken=new-token",
+            fresh = "msToken=old-token",
+            expectedSession = SessionCookie.loginSessionFingerprint("sessionid=old"),
+        )
+        assertNull(merged)
+    }
+
+    @Test
     fun loginFingerprintIgnoresRotatingDeviceCookies() {
         val first = SessionCookie.loginSessionFingerprint(
             "sessionid=valid; ttwid=one; UIFID=old",

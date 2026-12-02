@@ -12,6 +12,8 @@
     <string name="player_comments_empty">暂无评论</string>
     <string name="player_comments_retry">评论加载失败，按确定重试</string>
     <string name="player_comment_likes">%1$d 赞</string>
+    <string name="account_liked">喜欢</string>
+    <string name="account_liked_load_failed">喜欢加载失败：%1$s。按确定重试</string>
     <string name="search_hint">输入搜索关键词</string>
     <string name="search_confirm">确定</string>
     <string name="search_result_title">“%1$s”的搜索结果</string>
@@ -19,6 +21,7 @@
     <string name="search_loading_more">正在加载更多…</string>
     <string name="search_no_results">没有找到相关视频</string>
     <string name="search_error">搜索失败：%1$s</string>
+    <string name="search_verification_required">抖音要求安全验证，搜索已暂停，请稍后重试。</string>
     <string name="search_phone_open">手机扫码输入</string>
     <string name="search_phone_close">收起扫码</string>
     <string name="search_phone_title">手机扫码快速搜索</string>

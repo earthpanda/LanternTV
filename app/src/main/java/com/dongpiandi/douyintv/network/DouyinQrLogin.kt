@@ -59,6 +59,7 @@ internal class DouyinQrLogin(
         private val traceId = UUID.randomUUID().toString().take(8)
         private var msToken: String? = null
         private lateinit var deviceKey: KeyPair
+        private lateinit var devicePublicKey: String
         private var serverTicket: String? = null
         private var sms: SmsChallenge? = null
         private var verificationTicket: String? = null
@@ -124,10 +125,11 @@ internal class DouyinQrLogin(
                 val size = minOf(32, bytes.size)
                 bytes.copyInto(publicPoint, 33 + index * 32 - size, bytes.size - size)
             }
+            devicePublicKey = Base64.encodeToString(publicPoint, Base64.NO_WRAP)
             val ticketMetadata = JSONObject()
                 .put("bd-ticket-guard-version", 2)
                 .put("bd-ticket-guard-iteration-version", 1)
-                .put("bd-ticket-guard-ree-public-key", Base64.encodeToString(publicPoint, Base64.NO_WRAP))
+                .put("bd-ticket-guard-ree-public-key", devicePublicKey)
                 .put("bd-ticket-guard-web-version", 2)
             val ticketCookie = Base64.encodeToString(ticketMetadata.toString().toByteArray(), Base64.NO_WRAP)
             setCookie("bd_ticket_guard_client_data", URLEncoder.encode(ticketCookie, "UTF-8"))
@@ -148,13 +150,18 @@ internal class DouyinQrLogin(
             storedCookies.add(Cookie.Builder().name(name).value(value).hostOnlyDomain(origin.host).secure().build())
         }
 
-        suspend fun poll(code: Code): Poll {
-            val result = requestMutex.withLock { withContext(Dispatchers.IO) { check(code) } }
-            val header = result.sessionHeader ?: return result.poll
-            if (!sessionStore.saveLoginSession(header, result.serverTicket, deviceKey.private.encoded)) {
-                throw IOException("无法保存登录会话")
+        suspend fun poll(code: Code): Poll = requestMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val result = check(code)
+                val header = result.sessionHeader ?: return@withContext result.poll
+                ensureActive()
+                val ticket = result.serverTicket
+                if (!sessionStore.saveLoginSession(header, ticket, deviceKey.private.encoded, devicePublicKey)) {
+                    throw IOException("无法保存登录会话")
+                }
+                if (BuildConfig.DEBUG) Log.d("LanternQrLogin", "Login saved deviceTicket=${ticket != null}")
+                result.poll
             }
-            return result.poll
         }
 
         suspend fun sendSmsCode() = requestMutex.withLock {
@@ -244,6 +251,21 @@ internal class DouyinQrLogin(
         }
 
         private fun complete(redirect: String?): String {
+            followLoginRedirects(redirect)
+            if (msToken.isNullOrBlank() || serverTicket == null || !SessionCookie.hasSession(sessionHeader())) {
+                try {
+                    val landingRedirect = client.newCall(homepageRequest()).execute().use(::captureLandingResponse)
+                    followLoginRedirects(landingRedirect)
+                } catch (_: IOException) {
+                    // A redirect may already have supplied the account session.
+                }
+            }
+            val header = sessionHeader()
+            if (!SessionCookie.hasSession(header)) throw IOException("未收到登录会话")
+            return header
+        }
+
+        private fun followLoginRedirects(redirect: String?) {
             var location = redirect
             var base = origin
             for (hop in 0 until 6) {
@@ -254,21 +276,13 @@ internal class DouyinQrLogin(
                 }
                 base = next
                 val follow = request(next).header("Accept", "text/html,application/xhtml+xml").build()
-                location = client.newCall(follow).execute().use { response ->
-                    captureSessionMetadata(response)
-                    if (response.isRedirect) response.header("Location") else null
-                }
+                location = client.newCall(follow).execute().use(::captureLandingResponse)
             }
-            if (msToken.isNullOrBlank() || serverTicket == null || !SessionCookie.hasSession(sessionHeader())) {
-                try {
-                    client.newCall(homepageRequest()).execute().use(::captureSessionMetadata)
-                } catch (_: IOException) {
-                    // A redirect may already have supplied the account session.
-                }
-            }
-            val header = sessionHeader()
-            if (!SessionCookie.hasSession(header)) throw IOException("未收到登录会话")
-            return header
+        }
+
+        private fun captureLandingResponse(response: okhttp3.Response): String? {
+            captureSessionMetadata(response)
+            return response.header("Location").takeIf { response.isRedirect }
         }
 
         private fun sessionHeader(): String {
@@ -286,11 +300,19 @@ internal class DouyinQrLogin(
 
         private fun captureSessionMetadata(response: okhttp3.Response) {
             captureMsToken(response)
-            if (response.request.url.host == "douyin.com" || response.request.url.host.endsWith(".douyin.com")) {
-                val candidate = response.header("bd-ticket-guard-server-data")
-                    ?: storedCookies.lastOrNull { it.name == "bd_ticket_guard_server_data" && it.matches(origin) }?.value
-                candidate?.let(::readServerTicket)?.let { serverTicket = it }
-            }
+            val url = response.request.url
+            if (!url.isHttps || (url.host != "douyin.com" && !url.host.endsWith(".douyin.com"))) return
+            val now = System.currentTimeMillis()
+            val headerTicket = response.headers("bd-ticket-guard-server-data").asReversed()
+                .firstNotNullOfOrNull(::readServerTicket)
+            val cookieTicket = if (headerTicket == null) {
+                storedCookies.asReversed().firstNotNullOfOrNull { cookie ->
+                    if (cookie.name == "bd_ticket_guard_server_data" && cookie.expiresAt > now &&
+                        (cookie.matches(url) || cookie.matches(origin))
+                    ) readServerTicket(cookie.value) else null
+                }
+            } else null
+            (headerTicket ?: cookieTicket)?.let { serverTicket = it }
         }
 
         private fun passportRequest(

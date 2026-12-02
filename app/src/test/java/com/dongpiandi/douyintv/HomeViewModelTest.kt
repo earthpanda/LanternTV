@@ -206,7 +206,6 @@ class HomeViewModelTest {
                 override suspend fun authorVideos(authorSecUid: String, cursor: Long) = empty
                 override suspend fun authorLikedVideos(authorSecUid: String, cursor: Long) = empty
                 override suspend fun favorites(cursor: Long): VideoPage = throw java.io.IOException()
-                override suspend fun watchLater(cursor: Long) = empty
                 override suspend fun history(cursor: Long): VideoPage {
                     historyCalls++
                     return empty.copy(videos = listOf(historyVideo))
@@ -217,10 +216,10 @@ class HomeViewModelTest {
             advanceUntilIdle()
             val profile = viewModel.profile.value as HomeProfileState.Ready
             assertEquals(
-                setOf(HomeSection.HISTORY, HomeSection.WORKS, HomeSection.LIKED, HomeSection.LATER),
+                setOf(HomeSection.HISTORY, HomeSection.WORKS, HomeSection.LIKED),
                 profile.sections,
             )
-            viewModel.show(HomeSection.LATER)
+            viewModel.show(HomeSection.WORKS)
             assertEquals(emptyList<CardItem>(), viewModel.state.value.cards)
             assertFalse(viewModel.state.value.loading)
             assertFalse(viewModel.state.value.hasMore)

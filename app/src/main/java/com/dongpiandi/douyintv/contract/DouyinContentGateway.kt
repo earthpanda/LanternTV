@@ -22,6 +22,8 @@ interface DouyinContentGateway {
     suspend fun authorVideos(authorSecUid: String, cursor: Long = 0): VideoPage
     suspend fun authorLikedVideos(authorSecUid: String, cursor: Long = 0): VideoPage =
         throw UnsupportedOperationException("喜欢列表暂不可用")
+    suspend fun selfLikedVideos(accountSecUid: String, cursor: Long = 0): VideoPage =
+        authorLikedVideos(accountSecUid, cursor)
     suspend fun authorCollections(authorSecUid: String, cursor: Long = 0): CollectionPage
     suspend fun collectionVideos(collectionId: String, cursor: Long = 0): VideoPage
     suspend fun favorites(cursor: Long = 0): VideoPage

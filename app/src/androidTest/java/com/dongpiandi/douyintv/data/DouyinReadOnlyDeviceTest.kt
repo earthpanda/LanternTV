@@ -40,6 +40,26 @@ class DouyinReadOnlyDeviceTest {
     }
 
     @Test
+    fun playerActionsReadOnly() = runBlocking {
+        val app = instrumentation.targetContext.applicationContext as DouyinTvApplication
+        val api = app.container.content
+        report("session", if (api.hasSession()) "PRESENT" else "ABSENT")
+        val videos = check("recommendations", { api.recommendations(1) }) { "OK count=${it.size}" }.orEmpty()
+        val sample = videos.firstOrNull { it.authorSecUid.isNotBlank() }
+        if (sample != null) {
+            check("comments", { api.comments(sample.id) }) { "OK count=${it.comments.size}" }
+            check("author_profile", { api.authorProfile(sample.authorSecUid) }) { "OK nickname_present=${it.nickname.isNotBlank()}" }
+            check("author_works", { api.authorVideos(sample.authorSecUid) }) { "OK count=${it.videos.size}" }
+        } else report("author_and_comments", "SKIP no_video_with_author")
+        videos.filter { it.durationMs > 0 }.take(3).forEachIndexed { index, video ->
+            check("danmaku_${index + 1}", { api.danmaku(video.id, video.durationMs) }) { "OK count=${it.size}" }
+        }
+        check("favorites", { api.favorites() }) { "OK count=${it.videos.size}" }
+        check("watch_later", { api.watchLater() }) { "OK count=${it.videos.size}" }
+        Unit
+    }
+
+    @Test
     fun readOnlyCapabilities() = runBlocking {
         val app = instrumentation.targetContext.applicationContext as DouyinTvApplication
         val api = app.container.content

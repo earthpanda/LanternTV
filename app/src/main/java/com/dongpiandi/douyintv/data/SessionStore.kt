@@ -36,7 +36,12 @@ class SessionStore(context: Context) {
     }
 
     @Synchronized
-    internal fun saveLoginSession(cookieHeader: String, serverTicket: String?, privateKey: ByteArray): Boolean {
+    internal fun saveLoginSession(
+        cookieHeader: String,
+        serverTicket: String?,
+        privateKey: ByteArray,
+        publicKey: String,
+    ): Boolean {
         if (!SessionCookie.hasSession(cookieHeader)) return false
         return runCatching {
             val encryptedCookies = encrypt(cookieHeader)
@@ -44,15 +49,31 @@ class SessionStore(context: Context) {
                 val ticket = JSONObject()
                     .put("server_data", it)
                     .put("private_key", Base64.encodeToString(privateKey, Base64.NO_WRAP))
+                    .put("public_key", publicKey)
                     .put("session", SessionCookie.loginSessionFingerprint(cookieHeader))
                 encrypt(ticket.toString())
             }
-            preferences.edit().putString(KEY_COOKIE, encryptedCookies).apply {
+            val editor = preferences.edit().putString(KEY_COOKIE, encryptedCookies).apply {
                 if (encryptedTicket == null) remove(KEY_DEVICE_TICKET)
                 else putString(KEY_DEVICE_TICKET, encryptedTicket)
-            }.apply()
-            true
+            }
+            editor.commit()
         }.getOrDefault(false)
+    }
+
+    @Synchronized
+    internal fun registeredDeviceTicket(cookieHeader: String): RegisteredDeviceTicket? {
+        if (this.cookieHeader() != cookieHeader) return null
+        val encryptedTicket = preferences.getString(KEY_DEVICE_TICKET, null) ?: return null
+        return runCatching {
+            val record = JSONObject(decrypt(encryptedTicket) ?: return null)
+            if (record.optString("session") != SessionCookie.loginSessionFingerprint(cookieHeader)) return null
+            RegisteredDeviceTicket(
+                serverData = JSONObject(record.getString("server_data")),
+                privateKey = Base64.decode(record.getString("private_key"), Base64.DEFAULT),
+                publicKey = record.optString("public_key").takeIf(String::isNotBlank),
+            )
+        }.getOrNull()
     }
 
     @Synchronized
@@ -65,10 +86,10 @@ class SessionStore(context: Context) {
     }
 
     @Synchronized
-    fun mergeRuntimeCookieHeader(freshCookieHeader: String?): Boolean {
+    fun mergeRuntimeCookieHeader(freshCookieHeader: String?, expectedSession: String? = null): Boolean {
         if (freshCookieHeader.isNullOrBlank()) return false
         val stored = cookieHeader().orEmpty()
-        val merged = SessionCookie.mergeRuntime(stored, freshCookieHeader) ?: return false
+        val merged = SessionCookie.mergeRuntime(stored, freshCookieHeader, expectedSession) ?: return false
         if (merged == stored) return false
         return saveCookieHeader(merged)
     }
@@ -133,3 +154,9 @@ class SessionStore(context: Context) {
         const val IV_SIZE = 12
     }
 }
+
+internal class RegisteredDeviceTicket(
+    val serverData: JSONObject,
+    val privateKey: ByteArray,
+    val publicKey: String?,
+)

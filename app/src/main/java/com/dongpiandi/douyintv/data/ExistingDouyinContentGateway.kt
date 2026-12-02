@@ -16,6 +16,7 @@ class ExistingDouyinContentGateway(private val container: AppContainer) : Douyin
     override suspend fun authorProfile(authorSecUid: String) = api.loadAuthorProfile(authorSecUid)
     override suspend fun authorVideos(authorSecUid: String, cursor: Long) = api.loadAuthorVideos(authorSecUid, cursor)
     override suspend fun authorLikedVideos(authorSecUid: String, cursor: Long) = api.loadAuthorLikedVideos(authorSecUid, cursor)
+    override suspend fun selfLikedVideos(accountSecUid: String, cursor: Long) = api.loadSelfLikedVideos(accountSecUid, cursor)
     override suspend fun authorCollections(authorSecUid: String, cursor: Long) = api.loadAuthorCollections(authorSecUid, cursor)
     override suspend fun collectionVideos(collectionId: String, cursor: Long) = api.loadCollectionVideos(collectionId, cursor)
     override suspend fun favorites(cursor: Long) = api.loadFavoriteVideos(cursor)

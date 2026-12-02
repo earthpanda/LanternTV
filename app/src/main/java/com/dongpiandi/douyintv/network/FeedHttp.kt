@@ -15,7 +15,9 @@ import okhttp3.Response
 
 internal data class FeedHttpResponse(val response: Response, val body: String, val bodyReadMs: Long)
 
-internal suspend fun Call.awaitFeedResponse(): FeedHttpResponse = suspendCancellableCoroutine { continuation ->
+internal class FeedRequestTimeoutException : Exception("列表请求超时，请稍后重试")
+
+internal suspend fun Call.awaitFeedResponse(readBody: Boolean = true): FeedHttpResponse = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
@@ -27,7 +29,7 @@ internal suspend fun Call.awaitFeedResponse(): FeedHttpResponse = suspendCancell
                 response.use {
                     if (!continuation.isActive) return
                     val started = System.nanoTime()
-                    val body = response.body?.string().orEmpty()
+                    val body = if (readBody) response.body?.string().orEmpty() else ""
                     Result.success(FeedHttpResponse(response, body, (System.nanoTime() - started) / 1_000_000))
                 }
             } catch (error: Exception) {

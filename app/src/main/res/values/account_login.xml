@@ -23,8 +23,11 @@
     <string name="account_login_sms_verify_failed">验证未通过，请检查验证码后重试</string>
     <string name="account_login_sms_enter_code">请输入短信验证码</string>
     <string name="account_profile_retry">资料加载失败，按确认键重试</string>
-
+    <string name="account_default_name">抖音用户</string>
     <string name="account_logout">退出登录</string>
+    <string name="account_empty">暂无可显示的内容</string>
+    <string name="account_watch_recommendations">去观看</string>
+    <string name="account_recommendations_unavailable">推荐暂时不可用，请重试</string>
 
     <style name="LanternLoginStepRow">
         <item name="android:layout_width">match_parent</item>

@@ -45,6 +45,9 @@ class LanternActivity : DesignPointsActivity() {
         })[HomeViewModel::class.java]
     }
     private var accountSelected = false
+    private var openingRecommendations = false
+    private var returningFromRecommendations = false
+    private var pendingAccountWatchFocus: Section? = null
     private var nextAutoLoadMs = 0L
     private val adapter = HomeRowAdapter(::playCard)
     private val liveAdapter = HomeRowAdapter(::playCard)
@@ -71,7 +74,12 @@ class LanternActivity : DesignPointsActivity() {
                 if (event.repeatCount > 0) return true
                 if (focusAccountSection() || binding.accountLogout.requestFocus()) return true
             }
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                event.repeatCount == 0 && showAccountTabs && tabForSection(section).hasFocus() &&
+                focusAccountWatch()
+            ) return true
             if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (binding.accountWatch.hasFocus() && focusAccountSection()) return true
                 val focused = grid.findFocus()
                 if (focused != null && grid.findContainingViewHolder(focused)?.bindingAdapterPosition == 0) {
                     // A held Up stops at the first row. A fresh press returns to the list's entry control.
@@ -95,7 +103,15 @@ class LanternActivity : DesignPointsActivity() {
 
     private fun focusAccountSection(): Boolean {
         val tab = tabForSection(accountSection)
-        return tab.isShown && tab.requestFocus()
+        return binding.accountSections.isShown && tab.isShown && tab.requestFocus()
+    }
+
+    private fun focusAccountWatch(): Boolean {
+        if (binding.accountWatch.isShown) return binding.accountWatch.requestFocus()
+        val page = homeViewModel.state.value
+        if (page.section != section || !page.loading || page.cards.isNotEmpty()) return false
+        pendingAccountWatchFocus = section
+        return true
     }
 
     private fun tabForSection(section: Section): View =
@@ -107,15 +123,17 @@ class LanternActivity : DesignPointsActivity() {
             Section.LIKED -> binding.liked
             Section.FAVORITES -> binding.favorites
             Section.HISTORY -> binding.history
-            Section.LATER -> binding.later
         }
-
     private fun playCard(index: Int) {
         val page = homeViewModel.state.value
         if (page.section != section || page.cards.getOrNull(index) == null) return
+        openPlayer(page, index)
+    }
+
+    private fun openPlayer(page: HomePageState, index: Int) {
         PlaybackQueue.items = page.cards
         PlaybackQueue.index = index
-        PlaybackQueue.homeFeed = homeViewModel.takeIf { section.continuesInPlayer }
+        PlaybackQueue.homeFeed = homeViewModel.takeIf { page.section.continuesInPlayer }
         startActivity(Intent(this, TvPlayerActivity::class.java))
     }
 
@@ -134,6 +152,11 @@ class LanternActivity : DesignPointsActivity() {
             onSignedIn = {
                 binding.mine.requestFocus()
                 refreshAccount()
+                if (searchEnabled) {
+                    lifecycleScope.launch {
+                        (application as DouyinTvApplication).container.api.prepareSearchInBackground()
+                    }
+                }
             },
             onActionHidden = { binding.mine.requestFocus() },
         )
@@ -144,7 +167,7 @@ class LanternActivity : DesignPointsActivity() {
         binding.list.adapter = adapter
         binding.liveList.adapter = liveAdapter
         val entryControls = setOf(binding.live, binding.douyin, binding.mine, binding.search,
-            binding.works, binding.liked, binding.favorites, binding.history, binding.later, binding.accountLogout)
+            binding.works, binding.liked, binding.favorites, binding.history, binding.accountLogout)
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             if (oldFocus != null && oldFocus in entryControls && newFocus != null &&
                 activeGrid.findFocus() === newFocus) {
@@ -179,12 +202,23 @@ class LanternActivity : DesignPointsActivity() {
             binding.mine.requestFocus()
             refreshAccount()
         }
+        binding.accountWatch.setOnClickListener {
+            if (binding.accountWatch.hasFocus()) binding.mine.requestFocus()
+            openingRecommendations = true
+            binding.accountWatch.isVisible = false
+            binding.status.text = "正在加载…"
+            homeViewModel.show(Section.RECOMMEND)
+            homeViewModel.retryEmptyFeed()
+            renderPage(homeViewModel.state.value)
+        }
         Section.accountSections.forEach { target ->
             val tab = tabForSection(target)
             tab.nextFocusUpId = binding.mine.id
             tab.setOnClickListener {
-                section = target
-                load()
+                selectAccountSection(target)
+                if (showAccountTabs && section == target && !focusAccountWatch() && target == Section.LIKED) {
+                    homeViewModel.retryEmptyFeed()
+                }
             }
             tab.setOnFocusChangeListener { _, focused ->
                 if (focused) selectAccountSection(target)
@@ -220,6 +254,10 @@ class LanternActivity : DesignPointsActivity() {
     }
     override fun onResume() {
         super.onResume()
+        if (returningFromRecommendations) {
+            returningFromRecommendations = false
+            if (showAccountTabs) load()
+        }
         if (binding.accountLogin.root.isVisible) accountLoginPanel.resume()
         activeGrid.requestContentCovers()
     }
@@ -265,6 +303,8 @@ class LanternActivity : DesignPointsActivity() {
         binding.accountTabs.isVisible = showAccountTabs
         binding.accountLoading.isVisible = accountSelected && accountState == AccountState.CHECKING
         binding.accountRetry.isVisible = accountSelected && accountState == AccountState.RETRY
+        binding.accountEmpty.setText(R.string.account_empty)
+        binding.accountEmpty.isVisible = emptyAccount
         binding.list.visibility = if (live || !showList) View.INVISIBLE else View.VISIBLE
         binding.liveList.visibility = if (live) View.VISIBLE else View.INVISIBLE
         if (binding.accountLogin.root.isVisible != requiresLogin) {
@@ -301,6 +341,7 @@ class LanternActivity : DesignPointsActivity() {
         binding.mine.isSelected = true
         refreshAccount()
     }
+
     private fun selectAccountSection(target: Section) {
         if (!showAccountTabs || target !in accountSections || section == target) return
         section = target
@@ -315,6 +356,8 @@ class LanternActivity : DesignPointsActivity() {
     }
     private fun refreshAccount() {
         if (homeViewModel.profile.value == HomeProfileState.Loading) return
+        openingRecommendations = false
+        binding.accountWatch.isVisible = false
         homeViewModel.pauseList()
         loadingIndicator.setLoading(false)
         binding.status.text = ""
@@ -335,17 +378,15 @@ class LanternActivity : DesignPointsActivity() {
             is HomeProfileState.Ready -> {
                 val profile = result.profile
                 CardImageLoader.loadAvatar(binding.accountAvatar, profile.avatarUrl)
-                binding.accountInfo.text = profile.nickname.ifBlank { "抖音用户" }
-                binding.accountSignature.text = profile.signature.ifBlank { "记录美好生活" }
-                binding.accountFollowing.text = "${profile.followingCount}\n关注"
-                binding.accountFollowers.text = "${profile.followerCount}\n粉丝"
-                binding.accountLikes.text = "${profile.totalFavorited}\n获赞"
+                binding.accountInfo.text = profile.nickname.ifBlank { getString(R.string.account_default_name) }
+                val signature = profile.signature.trim()
+                binding.accountSignature.text = signature
+                binding.accountSignature.isVisible = signature.isNotEmpty()
                 accountSections = result.sections
                 binding.works.isVisible = Section.WORKS in accountSections
                 binding.liked.isVisible = Section.LIKED in accountSections
                 binding.favorites.isVisible = Section.FAVORITES in accountSections
                 binding.history.isVisible = Section.HISTORY in accountSections
-                binding.later.isVisible = Section.LATER in accountSections
                 accountUid = profile.secUid
                 accountState = AccountState.PROFILE
                 val selectedSection = accountSection.takeIf { it in accountSections }
@@ -363,6 +404,8 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun requireAccountLogin() {
+        openingRecommendations = false
+        binding.accountWatch.isVisible = false
         binding.mine.requestFocus()
         val container = (application as DouyinTvApplication).container
         accountLoginPanel.stop()
@@ -379,15 +422,17 @@ class LanternActivity : DesignPointsActivity() {
         showActiveGrid()
     }
     private fun load() {
+        pendingAccountWatchFocus = null
+        openingRecommendations = false
+        binding.accountWatch.isVisible = false
         binding.douyin.isSelected = section == Section.RECOMMEND
         binding.live.isSelected = section == Section.LIVE
-        binding.mine.isSelected = section in setOf(Section.FAVORITES, Section.LATER, Section.HISTORY, Section.WORKS, Section.LIKED)
+        binding.mine.isSelected = section in Section.accountSections
         nextAutoLoadMs = 0
         if (showAccountTabs) accountSection = section
         binding.works.isSelected = section == Section.WORKS
         binding.favorites.isSelected = section == Section.FAVORITES
         binding.history.isSelected = section == Section.HISTORY
-        binding.later.isSelected = section == Section.LATER
         binding.liked.isSelected = section == Section.LIKED
         showActiveGrid()
         val grid = activeGrid
@@ -409,6 +454,20 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun renderPage(page: HomePageState) {
+        if (openingRecommendations && page.section == Section.RECOMMEND) {
+            if (page.cards.isNotEmpty()) {
+                openingRecommendations = false
+                returningFromRecommendations = true
+                binding.status.text = ""
+                openPlayer(page, 0)
+            } else if (!page.loading) {
+                load()
+                if (!page.requestTimedOut) {
+                    android.widget.Toast.makeText(this, R.string.account_recommendations_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         if (page.section != section || (accountSelected && (!showAccountTabs || section !in accountSections))) return
         loadingIndicator.setLoading(page.loading && page.cards.isEmpty())
         if (page.loginExpired && accountSelected) {
@@ -420,7 +479,22 @@ class LanternActivity : DesignPointsActivity() {
             section == Section.LIVE -> liveAdapter.submit(page.cards)
             else -> adapter.submit(page.cards)
         }
+        binding.accountWatch.isVisible = showAccountTabs && !page.loading &&
+            page.cards.isEmpty() && page.error == null
+        if (pendingAccountWatchFocus == page.section && !page.loading) {
+            pendingAccountWatchFocus = null
+            if (binding.accountWatch.isShown && tabForSection(page.section).hasFocus()) {
+                binding.accountWatch.requestFocus()
+            }
+        }
+        if (showAccountTabs && page.section == Section.LIKED) {
+            val message = page.error?.takeIf { !page.loading && page.cards.isEmpty() }
+                ?.let { getString(R.string.account_liked_load_failed, it) }
+            binding.accountEmpty.text = message
+            binding.accountEmpty.isVisible = message != null
+        }
         val status = when {
+            page.requestTimedOut -> page.error.orEmpty()
             page.error != null -> "加载失败：${page.error}"
             page.cards.isEmpty() && page.loading -> "正在加载…"
             page.cards.isEmpty() -> "暂无内容，请重试"

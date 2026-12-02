@@ -1,5 +1,6 @@
 package com.dongpiandi.douyintv.network
 
+import android.os.SystemClock
 import android.webkit.CookieManager
 import android.util.Log
 import com.dongpiandi.douyintv.data.DeviceIdentityStore
@@ -29,9 +30,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.EventListener
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -60,9 +66,16 @@ class DouyinApi(
         .followRedirects(true)
         .eventListenerFactory { call -> call.request().tag(FeedHttpTiming::class.java) ?: EventListener.NONE }
         .build()
+    private val searchClient = client.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
     private val ttwidMutex = Mutex()
     private val selfUidMutex = Mutex()
     private val csrfMutex = Mutex()
+    private val searchRequests = SearchRequests(SystemClock::elapsedRealtime)
+    private var searchSession: SearchSession? = null
     @Volatile
     private var cachedSelfUid: String? = null
     @Volatile
@@ -379,16 +392,17 @@ class DouyinApi(
         val response = json.decodeFromString<WatchLaterActionResponse>(
             responseBody,
         )
-        if (response.status_code != 0) {
+        val status = response.status_code ?: throw ApiException("稍后观看操作未确认，请稍后重试")
+        if (status != 0) {
             invalidateCsrfToken()
             Log.w(
                 "DouyinTvHistory",
-                "watch later action rejected status=${response.status_code} " +
+                "watch later action rejected status=$status " +
                     "message=${response.status_msg.orEmpty().take(80)} " +
                     "bodyLength=${responseBody.length}",
             )
             throw ApiException(
-                response.status_msg ?: "稍后观看操作返回 ${response.status_code}",
+                response.status_msg ?: "稍后观看操作返回 $status",
             )
         }
     }
@@ -495,9 +509,10 @@ class DouyinApi(
             throw ApiException("收藏操作未确认，请稍后重试")
         }
         val response = json.decodeFromString<FavoriteActionResponse>(responseBody)
-        if (response.status_code != 0) {
+        val status = response.status_code ?: throw ApiException("收藏操作未确认，请稍后重试")
+        if (status != 0) {
             invalidateCsrfToken()
-            throw ApiException(response.status_msg ?: "收藏操作返回 ${response.status_code}")
+            throw ApiException(response.status_msg ?: "收藏操作返回 $status")
         }
     }
 
@@ -657,6 +672,41 @@ class DouyinApi(
         )
     }
 
+    suspend fun loadSelfLikedVideos(
+        accountSecUid: String,
+        cursor: Long = 0,
+    ): VideoPage = withContext(Dispatchers.IO) {
+        if (!sessionStore.hasSession()) throw DouyinSessionExpiredException()
+        if (accountSecUid.isBlank()) throw ApiException("账号标识不可用")
+        ensureTtwid()
+        val cookies = cookieEntries()
+        val verifyFp = cookies["s_v_web_id"] ?: identityStore.verifyFp
+        val params = commonWebParams(cookies, includeWebId = false)
+            .add("verifyFp", verifyFp)
+            .add("fp", verifyFp)
+            .add("sec_user_id", accountSecUid)
+            .add("max_cursor", cursor.coerceAtLeast(0))
+            .add("min_cursor", 0)
+            .add("count", 18)
+        val request = requestBuilder(
+            url = "$WEB_HOST/aweme/v1/web/aweme/favorite/?${params.sign(signer)}",
+            referer = "$WEB_HOST/user/self?showTab=like",
+            cookies = cookies,
+        ).build()
+        val body = executeText(request, emptyMessage = "喜欢列表暂未返回，请稍后重试", checkSession = true)
+        val response = json.decodeFromString<SelfLikedVideoListResponse>(body)
+        Log.i("LanternLikes", "list status=${response.status_code} items=${response.aweme_list?.size ?: 0}")
+        val status = response.status_code ?: throw ApiException("喜欢列表回执无效")
+        if (isSelfProfileSessionExpired(status, response.status_msg)) throw DouyinSessionExpiredException()
+        if (status != 0) throw ApiException(response.status_msg?.takeIf(String::isNotBlank) ?: "喜欢列表加载失败")
+        val nextCursor = response.max_cursor.takeIf { it > 0 } ?: response.cursor
+        VideoPage(
+            videos = response.aweme_list.orEmpty().mapNotNull(::mapVideo),
+            cursor = nextCursor,
+            hasMore = response.has_more.asHasMore() && nextCursor > cursor,
+        )
+    }
+
     suspend fun loadAuthorLikedVideos(
         authorSecUid: String,
         cursor: Long = 0,
@@ -762,45 +812,242 @@ class DouyinApi(
     ): SearchPage = withContext(Dispatchers.IO) {
         val queryText = keyword.trim()
         if (queryText.isBlank()) throw ApiException("请输入搜索关键词")
-        ensureTtwid()
-        val params = commonWebParams()
+        val session = SessionCookie.loginSessionFingerprint(sessionStore.cookieHeader().orEmpty())
+        val query = SearchRequests.Query(queryText, cursor.coerceAtLeast(0), count.coerceIn(1, 20),
+            searchId, backtrace, session)
+        val page = searchRequests.load(query, prepare = { prepareSearchSession(session) }) { fallback ->
+            querySearchEndpoint(query, fallback)
+        }
+        if (SessionCookie.loginSessionFingerprint(sessionStore.cookieHeader().orEmpty()) != session) {
+            throw ApiException("登录状态已变化，请重新搜索")
+        }
+        page
+    }
+
+    private class SearchSession(val fingerprint: String) {
+        var bootstrapAfterMs = 0L
+        var lastBootstrapMs: Long? = null
+    }
+
+    internal suspend fun prepareSearchInBackground() = withContext(Dispatchers.IO) {
+        searchRequests.prepare {
+            val session = SessionCookie.loginSessionFingerprint(sessionStore.cookieHeader().orEmpty())
+            prepareSearchSession(session)
+        }
+    }
+
+    private suspend fun prepareSearchSession(fingerprint: String) {
+        val storedCookies = sessionStore.cookieHeader().orEmpty()
+        if (SessionCookie.loginSessionFingerprint(storedCookies) != fingerprint) {
+            return
+        }
+        val session = searchSession?.takeIf { it.fingerprint == fingerprint }
+            ?: SearchSession(fingerprint).also { searchSession = it }
+        val now = SystemClock.elapsedRealtime()
+        if (now < session.bootstrapAfterMs) return
+        session.bootstrapAfterMs = now + SEARCH_BOOTSTRAP_RETRY_MS
+        val cookies = searchCookies(storedCookies)
+        val lastBootstrap = session.lastBootstrapMs
+        if (lastBootstrap == null || now - lastBootstrap >= SEARCH_BOOTSTRAP_MAX_AGE_MS ||
+            cookies["__ac_nonce"].isNullOrBlank() || cookies["msToken"].isNullOrBlank()
+        ) {
+            val request = searchRequestBuilder("$WEB_HOST/")
+                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Cookie", mergedCookie(identityStore.ttwid(), cookies))
+                .build()
+            val response = searchBootstrapRequest(request, readBody = false)?.response
+            Log.i("LanternSearch", "bootstrap status=${response?.code}")
+            if (response?.isSuccessful == true &&
+                SessionCookie.loginSessionFingerprint(sessionStore.cookieHeader().orEmpty()) == fingerprint
+            ) {
+                persistResponseCookies(response, searchSession = fingerprint)
+                session.lastBootstrapMs = SystemClock.elapsedRealtime()
+            }
+        }
+
+        val registeredAt = identityStore.searchTtwidRegisteredAt()
+        val age = System.currentTimeMillis() - registeredAt
+        if (identityStore.searchTtwid().isNullOrBlank() || age !in 0L until SEARCH_TTWID_MAX_AGE_MS) {
+            registerSearchTtwid()
+        }
+        if (identityStore.searchWebId().isNullOrBlank()) {
+            fetchSearchWebId()
+        }
+    }
+
+    private suspend fun registerSearchTtwid() {
+        val request = searchRequestBuilder("$SEARCH_TTWID_HOST/ttwid/union/register/")
+            .post(
+                """{"aid":10006,"service":"sso.douyin.com","needFid":false,"union":true,"unionHost":"$SEARCH_TTWID_HOST","migrate_info":null,"fid":""}"""
+                    .toRequestBody(JSON_MEDIA_TYPE),
+            ).build()
+        val registration = searchBootstrapRequest(request) ?: return
+        val redirect = registration.response.header("Location") ?: searchJsonString(registration.body, "redirect_url")
+        val redirectUrl = redirect?.toHttpUrlOrNull()?.takeIf {
+            it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
+                (it.host == "ttwid.bytedance.com" || it.host == "douyin.com" || it.host.endsWith(".douyin.com"))
+        }
+        val finalResponse = redirectUrl?.let { searchBootstrapRequest(searchRequestBuilder(it.toString()).build()) }
+        val ttwid = listOfNotNull(finalResponse?.response, registration.response).firstNotNullOfOrNull { response ->
+            response.headers.values("Set-Cookie").firstNotNullOfOrNull { parseCookieValue(it, "ttwid") }
+        }
+        Log.i("LanternSearch", "ttwid status=${registration.response.code} registered=${ttwid != null}")
+        if (ttwid != null) identityStore.saveSearchTtwid(ttwid, System.currentTimeMillis())
+    }
+
+    private suspend fun fetchSearchWebId() {
+        val body = buildJsonObject {
+            put("app_id", 6383)
+            put("url", "$WEB_HOST/")
+            put("user_agent", USER_AGENT)
+            put("referer", "")
+            put("user_unique_id", "")
+        }
+        val request = searchRequestBuilder("https://mcs.zijieapi.com/webid")
+            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val result = searchBootstrapRequest(request) ?: return
+        val webId = searchJsonString(result.body, "web_id")?.takeIf(SEARCH_WEB_ID::matches)
+        Log.i("LanternSearch", "webid status=${result.response.code} registered=${webId != null}")
+        if (result.response.isSuccessful && webId != null) identityStore.saveSearchWebId(webId)
+    }
+
+    private suspend fun searchBootstrapRequest(request: Request, readBody: Boolean = true): FeedHttpResponse? =
+        try {
+            val call = searchClient.newCall(request)
+            call.timeout().timeout(SEARCH_BOOTSTRAP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            call.awaitFeedResponse(readBody)
+        } catch (_: IOException) {
+            null
+        }
+
+    private fun searchJsonString(body: String, name: String): String? =
+        runCatching { (json.decodeFromString<Map<String, JsonElement>>(body)[name] as? JsonPrimitive)?.contentOrNull }
+            .getOrNull()
+
+    private fun searchRequestBuilder(url: String): Request.Builder = Request.Builder()
+        .url(url)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Accept-Language", "zh-CN,zh;q=0.9")
+        .header("Accept-Encoding", "identity")
+
+    private fun searchCookies(storedCookies: String): LinkedHashMap<String, String> =
+        linkedMapOf<String, String>().apply {
+            if (storedCookies.isBlank()) {
+                parseCookieHeader(freshCookieHeader())
+                    .filter { (name, _) -> name in SEARCH_ANONYMOUS_COOKIES }
+                    .forEach { (name, value) -> put(name, value) }
+            } else {
+                parseCookieHeader(storedCookies).forEach { (name, value) -> put(name, value) }
+            }
+            identityStore.searchTtwid()?.let { putIfAbsent("ttwid", it) }
+        }
+
+    private fun searchWebParams(uifid: String): SignedParams = SignedParams().apply {
+        add("device_platform", "webapp")
+        add("aid", 6383)
+        add("channel", "channel_pc_web")
+        add("pc_client_type", 1)
+        add("version_code", "190500")
+        add("version_name", "19.5.0")
+        add("cookie_enabled", "true")
+        add("screen_width", 1536)
+        add("screen_height", 864)
+        add("browser_language", "zh-CN")
+        add("browser_platform", "Win32")
+        add("browser_name", "Chrome")
+        add("browser_version", "131.0.0.0")
+        add("browser_online", "true")
+        add("engine_name", "Blink")
+        add("engine_version", "131.0.0.0")
+        add("os_name", "Windows")
+        add("os_version", "10")
+        add("cpu_core_num", 16)
+        add("device_memory", 8)
+        add("platform", "PC")
+        add("downlink", 10)
+        add("effective_type", "4g")
+        add("round_trip_time", 50)
+        identityStore.searchWebId()?.let { add("webid", it) }
+        add("uifid", uifid)
+    }
+
+    private fun Response.searchMsToken(): String? = header("X-Ms-Token")
+        ?.takeIf { it.isNotBlank() && it.none { char -> char.isWhitespace() || char == ';' } }
+
+    private suspend fun querySearchEndpoint(
+        query: SearchRequests.Query,
+        fallback: Boolean,
+    ): SearchPage {
+        val storedCookies = sessionStore.cookieHeader().orEmpty()
+        val session = SessionCookie.loginSessionFingerprint(storedCookies)
+        if (session != query.session) throw ApiException("登录状态已变化，请重新搜索")
+        val cookies = searchCookies(storedCookies)
+        val uifid = cookies["UIFID"] ?: cookies["UIFID_TEMP"] ?: identityStore.uifid
+        val params = searchWebParams(uifid)
             .add("search_channel", "aweme_video_web")
-            .add("keyword", queryText)
-            .add("query_correct_type", 1)
-            .add("offset", cursor.coerceAtLeast(0))
-            .add("count", count.coerceIn(1, 20))
-            .add("need_filter_settings", 0)
             .add("enable_history", 1)
+            .add("keyword", query.keyword)
             .add("search_source", "tab_search")
-            .add("list_type", "single")
+            .add("query_correct_type", 1)
             .add("is_filter_search", 0)
             .add("from_group_id", "")
+            .add("offset", query.offset)
+            .add("count", query.count)
+            .add("need_filter_settings", 0)
+            .add("list_type", "single")
             .add("disable_rs", 0)
-        if (searchId.isNotBlank()) params.add("search_id", searchId)
-        if (backtrace.isNotBlank()) params.add("backtrace", backtrace)
-        val request = requestBuilder(
-            url = "$WEB_HOST/aweme/v1/web/general/search/single/?" + params.sign(signer),
-            referer = "$WEB_HOST/search",
-        ).get().build()
-        val response = json.decodeFromString<SearchResponse>(executeText(request))
+        if (query.searchId.isNotBlank()) params.add("search_id", query.searchId)
+        if (query.backtrace.isNotBlank()) params.add("backtrace", query.backtrace)
+        params.add("msToken", cookies["msToken"] ?: identityStore.msToken)
+        val path = if (fallback) "/aweme/v1/web/search/item/" else "/aweme/v1/web/general/search/single/"
+        val referer = if (fallback) {
+            "$WEB_HOST/search".toHttpUrl().newBuilder().addPathSegment(query.keyword)
+                .addQueryParameter("type", "video").build().toString()
+        } else "$WEB_HOST/search"
+        val request = searchRequestBuilder("$WEB_HOST$path?" + params.sign(signer))
+            .header("Referer", referer)
+            .header("Origin", WEB_HOST)
+            .header("x-tt-argus", "1")
+            .header("uifid", uifid)
+            .header("Cookie", mergedCookie(identityStore.ttwid(), cookies))
+            .build()
+        val (httpResponse, body) = try {
+            searchClient.newCall(request).awaitFeedResponse()
+        } catch (_: IOException) {
+            throw ApiException("网络连接失败，请检查网络后重试")
+        }
+        val response = runCatching { json.decodeFromString<SearchResponse>(body) }.getOrNull()
+        if (response?.search_nil_info?.search_nil_type == "verify_check") {
+            Log.i("LanternSearch", "verify_check status=${httpResponse.code}")
+            return SearchRequests.verificationRequired(query.offset)
+        }
+        validateTextResponse(httpResponse, body, searchSession = session)
+        if (response == null) throw ApiException("搜索响应格式异常，请稍后重试")
         if (response.status_code != 0) {
             throw ApiException(
                 response.status_msg ?: "搜索接口返回 ${response.status_code}",
             )
         }
         val nextPage = response.business_config?.next_page
-        SearchPage(
-            videos = (response.data.orEmpty() + response.search_item_list.orEmpty())
-                .mapNotNull(SearchItemDto::aweme_info)
+        val nextCursor = nextPage?.cursor?.takeIf { it > 0L }
+            ?: nextPage?.offset?.takeIf { it > 0L }
+            ?: response.cursor
+        val hasMore = (response.business_config?.has_more ?: response.has_more) != 0
+        return SearchPage(
+            videos = ((response.data.orEmpty() + response.search_item_list.orEmpty())
+                .mapNotNull(SearchItemDto::aweme_info) + response.aweme_list.orEmpty())
                 .mapNotNull(::mapVideo)
                 .distinctBy(ShortVideo::id),
-            cursor = nextPage?.cursor?.takeIf { it > 0L }
-                ?: nextPage?.offset?.takeIf { it > 0L }
-                ?: response.cursor,
-            hasMore = ((response.business_config?.has_more ?: response.has_more) != 0),
-            searchId = nextPage?.search_id.orEmpty(),
-            backtrace = nextPage?.backtrace.orEmpty(),
-            verificationRequired = response.search_nil_info?.search_nil_type == "verify_check",
+            cursor = if (hasMore && nextCursor <= query.offset) query.offset + query.count else nextCursor,
+            hasMore = hasMore,
+            searchId = nextPage?.search_id?.takeIf(String::isNotBlank)
+                ?: response.log_pb?.impr_id?.takeIf(String::isNotBlank)
+                ?: response.extra?.logid?.takeIf(String::isNotBlank)
+                ?: query.searchId,
+            backtrace = nextPage?.backtrace?.takeIf(String::isNotBlank) ?: query.backtrace,
+            fallbackAllowed = response.search_nil_info?.search_nil_type.isNullOrBlank(),
         )
     }
 
@@ -994,7 +1241,10 @@ class DouyinApi(
         }
     }
 
-    private fun commonWebParams(cookies: Map<String, String> = cookieEntries()): SignedParams = SignedParams().apply {
+    private fun commonWebParams(
+        cookies: Map<String, String> = cookieEntries(),
+        includeWebId: Boolean = true,
+    ): SignedParams = SignedParams().apply {
         add("device_platform", "webapp")
         add("aid", 6383)
         add("channel", "channel_pc_web")
@@ -1023,7 +1273,7 @@ class DouyinApi(
         add("downlink", 10)
         add("effective_type", "4g")
         add("round_trip_time", 0)
-        add("webid", identityStore.webId)
+        if (includeWebId) add("webid", identityStore.webId)
         add("uifid", cookies["UIFID"] ?: identityStore.uifid)
         add("verifyFp", identityStore.verifyFp)
         add("fp", identityStore.verifyFp)
@@ -1162,11 +1412,11 @@ class DouyinApi(
         return entries.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
-    private fun cookieEntries(): LinkedHashMap<String, String> {
+    private fun cookieEntries(storedCookies: String = sessionStore.cookieHeader().orEmpty()): LinkedHashMap<String, String> {
         val entries = linkedMapOf<String, String>()
         parseCookieHeader(
             SessionCookie.mergeRuntime(
-                sessionStore.cookieHeader().orEmpty(),
+                storedCookies,
                 freshCookieHeader(),
             ).orEmpty(),
         )
@@ -1215,7 +1465,7 @@ class DouyinApi(
             throw cancelled
         } catch (error: IOException) {
             Log.i("LanternHttpTiming", "$name position=$position failedMs=${(System.nanoTime() - started) / 1_000_000}")
-            if (error is InterruptedIOException) throw ApiException("列表请求超时，请稍后重试")
+            if (error is InterruptedIOException) throw FeedRequestTimeoutException()
             throw ApiException("网络连接失败，请检查网络后重试")
         }
     }
@@ -1268,18 +1518,22 @@ class DouyinApi(
         allowEmpty: Boolean = false,
         checkSession: Boolean = false,
         invalidateCsrfOnError: Boolean = false,
+        searchSession: String? = null,
     ) {
         if (!response.isSuccessful) {
             if (checkSession && response.code == 401) throw DouyinSessionExpiredException()
             if (invalidateCsrfOnError && response.code in 400..499) invalidateCsrfToken()
             throw ApiException("网络请求失败：HTTP ${response.code}")
         }
-        persistResponseCookies(response)
+        persistResponseCookies(response, searchSession)
         if (body.isBlank() && !allowEmpty) throw ApiException(emptyMessage)
     }
 
-    private fun persistResponseCookies(response: Response) {
-        val rawCookies = response.headers.values("Set-Cookie")
+    private fun persistResponseCookies(response: Response, searchSession: String? = null) {
+        val token = searchSession?.let { response.searchMsToken() }
+        val rawCookies = response.headers.values("Set-Cookie").filterNot {
+            token != null && it.substringBefore('=').trim() == "msToken"
+        } + listOfNotNull(token?.let { "msToken=$it; Path=/; Secure" })
         if (rawCookies.isEmpty()) return
         val runtimeCookies = rawCookies.filterNot { header ->
             val name = header.substringBefore('=').trim()
@@ -1295,7 +1549,10 @@ class DouyinApi(
             if (name.isBlank() || value.isBlank()) null else "$name=$value"
         }
         if (cookiePairs.isEmpty()) return
-        sessionStore.mergeRuntimeCookieHeader(cookiePairs.joinToString("; "))
+        val requestCookies = response.request.header("Cookie").orEmpty()
+        val requestSession = searchSession ?: SessionCookie.loginSessionFingerprint(requestCookies)
+        sessionStore.mergeRuntimeCookieHeader(cookiePairs.joinToString("; "), expectedSession = requestSession)
+        if (searchSession != null && (SessionCookie.hasSession(requestCookies) || sessionStore.hasSession())) return
         val cookieManager = CookieManager.getInstance()
         runtimeCookies.forEach { header ->
             cookieManager.setCookie(DOUYIN_WEB_COOKIE_URL, header)
@@ -1463,6 +1720,16 @@ class DouyinApi(
     }
 
     companion object {
+        private const val SEARCH_BOOTSTRAP_MAX_AGE_MS = 30 * 60_000L
+        private const val SEARCH_BOOTSTRAP_RETRY_MS = 60_000L
+        private const val SEARCH_BOOTSTRAP_TIMEOUT_MS = 8_000L
+        private const val SEARCH_TTWID_MAX_AGE_MS = 12 * 60 * 60_000L
+        private const val SEARCH_TTWID_HOST = "https://ttwid.bytedance.com"
+        private val SEARCH_WEB_ID = Regex("[0-9]{6,25}")
+        private val SEARCH_ANONYMOUS_COOKIES = setOf(
+            "__ac_nonce", "ttwid", "UIFID", "UIFID_TEMP", "s_v_web_id", "msToken",
+        )
+        private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val DANMAKU_MAX_PAGES = 200
         private const val DANMAKU_LIST_PAGE_SIZE = 200
         private const val DANMAKU_PAGE_DELAY_MS = 80L

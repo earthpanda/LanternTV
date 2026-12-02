@@ -11,6 +11,11 @@ import com.dongpiandi.douyintv.network.DouyinQrLogin
 import com.dongpiandi.douyintv.network.DouyinWebTransport
 import com.dongpiandi.douyintv.contract.DouyinContentGateway
 import com.dongpiandi.douyintv.data.ExistingDouyinContentGateway
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class DouyinTvApplication : Application() {
     lateinit var container: AppContainer
@@ -20,6 +25,14 @@ class DouyinTvApplication : Application() {
         super.onCreate()
         CookieManager.getInstance().setAcceptCookie(true)
         container = AppContainer(this)
+        if (resources.getBoolean(R.bool.lantern_search_enabled)) {
+            CoroutineScope(Dispatchers.IO).launch {
+                while (isActive) {
+                    container.api.prepareSearchInBackground()
+                    delay(15 * 60_000L)
+                }
+            }
+        }
     }
 }
 

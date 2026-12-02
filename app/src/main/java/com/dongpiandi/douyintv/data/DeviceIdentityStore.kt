@@ -42,6 +42,23 @@ class DeviceIdentityStore(
         preferences.edit().remove(KEY_TTWID).apply()
     }
 
+    internal fun searchWebId(): String? = preferences.getString(KEY_SEARCH_WEB_ID, null)
+
+    internal fun saveSearchWebId(value: String) {
+        preferences.edit().putString(KEY_SEARCH_WEB_ID, value).apply()
+    }
+
+    internal fun searchTtwid(): String? = preferences.getString(KEY_SEARCH_TTWID, null)
+
+    internal fun searchTtwidRegisteredAt(): Long = preferences.getLong(KEY_SEARCH_TTWID_REGISTERED_AT, 0L)
+
+    internal fun saveSearchTtwid(value: String, registeredAt: Long) {
+        preferences.edit()
+            .putString(KEY_SEARCH_TTWID, value)
+            .putLong(KEY_SEARCH_TTWID_REGISTERED_AT, registeredAt)
+            .apply()
+    }
+
     private fun randomDigits(length: Int): String = buildString(length) {
         append(secureRandom.nextInt(9) + 1)
         repeat(length - 1) {
@@ -72,6 +89,9 @@ class DeviceIdentityStore(
         const val KEY_VERIFY_FP = "verify_fp"
         const val KEY_UIFID = "uifid"
         const val KEY_TTWID = "ttwid"
+        const val KEY_SEARCH_WEB_ID = "search_web_id"
+        const val KEY_SEARCH_TTWID = "search_ttwid"
+        const val KEY_SEARCH_TTWID_REGISTERED_AT = "search_ttwid_registered_at"
         const val KEY_MS_TOKEN = "ms_token"
         const val HEX = "0123456789abcdef"
         const val MS_TOKEN_ALPHABET =

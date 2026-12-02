@@ -140,4 +140,12 @@ class DouyinEngagementDtoTest {
         assertEquals(8, response.status_code)
         assertEquals("请先登录", response.status_msg)
     }
+
+    @Test
+    fun missingWriteStatusIsNotSuccess() {
+        assertEquals(null, json.decodeFromString<FavoriteActionResponse>("{}").status_code)
+        assertEquals(null, json.decodeFromString<WatchLaterActionResponse>("{}").status_code)
+        assertEquals(0, json.decodeFromString<FavoriteActionResponse>("""{"status_code":0}""").status_code)
+        assertEquals(0, json.decodeFromString<WatchLaterActionResponse>("""{"status_code":0}""").status_code)
+    }
 }

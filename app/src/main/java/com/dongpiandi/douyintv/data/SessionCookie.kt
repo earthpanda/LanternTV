@@ -27,7 +27,8 @@ internal object SessionCookie {
         return merged.takeIf(::hasSession)
     }
 
-    fun mergeRuntime(stored: String, fresh: String): String? {
+    fun mergeRuntime(stored: String, fresh: String, expectedSession: String? = null): String? {
+        if (expectedSession != null && loginSessionFingerprint(stored) != expectedSession) return null
         val cookies = linkedMapOf<String, String>()
         parse(stored).forEach { (name, value) -> cookies[name] = value }
         parse(fresh)

@@ -183,6 +183,16 @@ data class VideoListResponse(
 )
 
 @Serializable
+internal data class SelfLikedVideoListResponse(
+    val status_code: Int? = null,
+    val status_msg: String? = null,
+    val aweme_list: List<AwemeDto>? = null,
+    val cursor: Long = 0,
+    val max_cursor: Long = 0,
+    val has_more: JsonElement? = null,
+)
+
+@Serializable
 data class MixListResponse(
     val status_code: Int = 0,
     val status_msg: String? = null,
@@ -232,11 +242,20 @@ data class SearchResponse(
     val status_msg: String? = null,
     val data: List<SearchItemDto>? = null,
     val search_item_list: List<SearchItemDto>? = null,
+    val aweme_list: List<AwemeDto>? = null,
     val cursor: Long = 0,
     val has_more: Int = 0,
     val business_config: SearchBusinessConfigDto? = null,
     val search_nil_info: SearchNilInfoDto? = null,
+    val log_pb: SearchLogPbDto? = null,
+    val extra: SearchExtraDto? = null,
 )
+
+@Serializable
+data class SearchLogPbDto(val impr_id: String = "")
+
+@Serializable
+data class SearchExtraDto(val logid: String = "")
 
 @Serializable
 data class SearchBusinessConfigDto(
@@ -265,7 +284,7 @@ data class SearchItemDto(
 
 @Serializable
 data class FavoriteActionResponse(
-    val status_code: Int = 0,
+    val status_code: Int? = null,
     val status_msg: String? = null,
     val log_pb: JsonElement? = null,
 )
@@ -279,7 +298,7 @@ data class HistoryWriteResponse(
 
 @Serializable
 data class WatchLaterActionResponse(
-    val status_code: Int = 0,
+    val status_code: Int? = null,
     val status_msg: String? = null,
     val removed_num: Int = 0,
     val log_pb: JsonElement? = null,

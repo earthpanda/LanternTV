@@ -76,6 +76,7 @@ data class SearchPage(
     val searchId: String,
     val backtrace: String,
     val verificationRequired: Boolean = false,
+    val fallbackAllowed: Boolean = true,
 )
 
 data class UserProfile(

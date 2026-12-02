@@ -9,6 +9,7 @@ import com.dongpiandi.douyintv.data.isNearFeedEnd
 import com.dongpiandi.douyintv.data.nextLivePageOffset
 import com.dongpiandi.douyintv.model.UserProfile
 import com.dongpiandi.douyintv.network.DouyinSessionExpiredException
+import com.dongpiandi.douyintv.network.FeedRequestTimeoutException
 import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,12 +29,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal enum class HomeSection {
-    RECOMMEND, SEARCH, LIVE, FAVORITES, LATER, HISTORY, WORKS, LIKED;
+    RECOMMEND, SEARCH, LIVE, FAVORITES, HISTORY, WORKS, LIKED;
 
     val continuesInPlayer get() = this == RECOMMEND || this == LIVE
 
     companion object {
-        val accountSections = listOf(HISTORY, WORKS, LIKED, FAVORITES, LATER)
+        val accountSections = listOf(HISTORY, WORKS, LIKED, FAVORITES)
     }
 }
 
@@ -46,6 +47,8 @@ internal data class HomePageState(
     val loginExpired: Boolean = false,
     val noNewCards: Boolean = false,
     val keyword: String = "",
+    val requestTimedOut: Boolean = false,
+    val searchVerificationRequired: Boolean = false,
 )
 
 internal sealed interface HomeProfileState {
@@ -61,6 +64,8 @@ internal class HomeViewModel(
     private val api: DouyinContentGateway,
     private val mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
+    private class SearchVerificationRequired : Exception()
+
     private companion object {
         val timingLogger: Logger = Logger.getLogger("LanternHttpTiming")
         const val LIVE_PREFETCH_DELAY_MS = 150L
@@ -134,6 +139,7 @@ internal class HomeViewModel(
         HomeSection.accountSections.map { section ->
             async {
                 val tab = Page(section, keyword = "", accountUid)
+                if (section == HomeSection.LIKED) return@async tab
                 try {
                     val result = fetch(tab)
                     tab.cursor = result.cursor
@@ -238,7 +244,8 @@ internal class HomeViewModel(
     }
 
     private fun load(active: Page, count: Int, delayMs: Long = 0) {
-        update(active, active.state.copy(loading = true, error = null, loginExpired = false, noNewCards = false))
+        update(active, active.state.copy(loading = true, error = null, loginExpired = false,
+            noNewCards = false, requestTimedOut = false))
         active.loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (delayMs > 0) delay(delayMs)
@@ -281,13 +288,17 @@ internal class HomeViewModel(
                     batchSize = if (continuePaging) pagesToRequest(active) else 0
                 } while (batchSize > 0)
                 update(active, active.state.copy(loading = false))
+            } catch (_: SearchVerificationRequired) {
+                active.pendingEndIndex = null
+                update(active, active.state.copy(loading = false, hasMore = false, searchVerificationRequired = true))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 active.pendingEndIndex = null
                 update(active, active.state.copy(loading = false,
                     error = error.message ?: "网络或平台暂不可用",
-                    loginExpired = error is DouyinSessionExpiredException))
+                    loginExpired = error is DouyinSessionExpiredException,
+                    requestTimedOut = error is FeedRequestTimeoutException))
             }
         }.also { it.start() }
     }
@@ -326,7 +337,7 @@ internal class HomeViewModel(
         HomeSection.LIVE -> fetchLive(page.cursor)
         HomeSection.SEARCH -> {
             val response = api.search(page.keyword, page.cursor, page.searchId, page.searchBacktrace)
-            check(!response.verificationRequired) { "搜索需要平台安全验证" }
+            if (response.verificationRequired) throw SearchVerificationRequired()
             val hasMore = response.hasMore && response.cursor > page.cursor
             Result(response.videos.mapNotNull(::cardForVideo), hasMore, response.cursor, response.searchId, response.backtrace)
         }
@@ -334,10 +345,9 @@ internal class HomeViewModel(
             check(api.hasSession()) { "请先登录" }
             val response = when (page.section) {
                 HomeSection.FAVORITES -> api.favorites(page.cursor)
-                HomeSection.LATER -> api.watchLater(page.cursor)
                 HomeSection.HISTORY -> api.history(page.cursor)
                 HomeSection.WORKS -> api.authorVideos(accountUid(page), page.cursor)
-                HomeSection.LIKED -> api.authorLikedVideos(accountUid(page), page.cursor)
+                HomeSection.LIKED -> api.selfLikedVideos(accountUid(page), page.cursor)
                 else -> error("页面不可用")
             }
             Result(response.videos.mapNotNull(::cardForVideo), response.hasMore, response.cursor)
