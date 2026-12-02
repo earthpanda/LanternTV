@@ -1,16 +1,192 @@
 package com.dongpiandi.douyintv
 
+import android.app.ActivityManager
 import androidx.leanback.widget.VerticalGridView
+import androidx.recyclerview.widget.RecyclerView
+import android.view.View
+import android.view.KeyEvent
 
 /** Five fixed design-point columns between 68pt page margins, with 28pt gaps. */
-internal fun VerticalGridView.configureContentGrid() {
+internal fun VerticalGridView.configureContentGrid(rows: Boolean = false) {
     val gap = resources.designPoints(28f)
-    setNumColumns(VIDEO_GRID_COLUMNS)
-    setColumnWidth(resources.designPoints(334.4f))
+    setNumColumns(if (rows) 1 else VIDEO_GRID_COLUMNS)
+    val cardWidth = resources.designPoints(334.4f)
+    setColumnWidth(if (rows) cardWidth * VIDEO_GRID_COLUMNS + gap * (VIDEO_GRID_COLUMNS - 1) else cardWidth)
     setHorizontalSpacing(gap)
     setVerticalSpacing(gap)
-    setPadding(0, resources.designPoints(12f), 0, resources.designPoints(12f))
+    val edge = resources.designPoints(68f)
+    setPadding(edge, resources.designPoints(12f), edge, resources.designPoints(12f))
     clipChildren = false
     clipToPadding = false
     itemAnimator = null
+    setHasFixedSize(true)
+    val lowRam = rows && context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+    val cacheSize = when {
+        !rows -> VIDEO_GRID_COLUMNS * 2
+        lowRam -> 2
+        else -> 4
+    }
+    setItemViewCacheSize(cacheSize)
+    recycledViewPool.setMaxRecycledViews(0, if (rows) 4 else VIDEO_GRID_COLUMNS * 4)
+    setExtraLayoutSpace(resources.designPoints(264f))
+    val scrollBehavior = TvGridScrollBehavior(resources.displayMetrics.density)
+    setSmoothScrollByBehavior(scrollBehavior)
+    setSmoothScrollMaxPendingMoves(3)
+    setTag(R.id.content_grid_scroll_behavior, scrollBehavior)
+    lateinit var loadCovers: Runnable
+    loadCovers = Runnable {
+        if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return@Runnable
+        if (scrollBehavior.isHeld) return@Runnable
+        if (scrollBehavior.isRecentlyNavigated) {
+            postDelayed(loadCovers, 120L)
+            return@Runnable
+        }
+        if (scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+            var started = false
+            for (pass in 0..1) {
+                val focused = pass == 0
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    if (child.bottom <= 0 || child.top >= height || child.hasFocus() != focused) continue
+                    if ((getChildViewHolder(child) as? CardCoverHolder)?.loadPendingCover() == true) {
+                        started = true
+                        break
+                    }
+                }
+                if (started) break
+            }
+            if (started) postOnAnimation(loadCovers)
+        }
+    }
+    fun scheduleCovers() {
+        removeCallbacks(loadCovers)
+        postDelayed(loadCovers, 100L)
+    }
+    setTag(R.id.content_grid_cover_request, Runnable { scheduleCovers() })
+    lateinit var prewarm: Runnable
+    prewarm = Runnable {
+        if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return@Runnable
+        if (scrollBehavior.isHeld) return@Runnable
+        if (scrollState != RecyclerView.SCROLL_STATE_IDLE || isComputingLayout || scrollBehavior.isRecentlyNavigated) {
+            postDelayed(prewarm, 150L)
+            return@Runnable
+        }
+        val currentAdapter = adapter
+        if (currentAdapter !is VideoAdapter && currentAdapter !is AccountVideoAdapter && currentAdapter !is HomeRowAdapter) return@Runnable
+        if (currentAdapter is HomeRowAdapter && lowRam) return@Runnable
+        val target = if (currentAdapter is HomeRowAdapter) 3 else VIDEO_GRID_COLUMNS * 3
+        if (recycledViewPool.getRecycledViewCount(0) < target) {
+            if (currentAdapter is HomeRowAdapter) currentAdapter.prewarmStep(this)
+            else recycledViewPool.putRecycledView(currentAdapter.createViewHolder(this, 0))
+            postDelayed(prewarm, 120L)
+        }
+    }
+    setTag(R.id.content_grid_prewarm, Runnable {
+        removeCallbacks(prewarm)
+        postDelayed(prewarm, 150L)
+    })
+    addOnScrollListener(object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                restoreHeldFocus(scrollBehavior)
+                scheduleCovers()
+                requestCardPrewarm()
+            } else {
+                removeCallbacks(loadCovers)
+                removeCallbacks(prewarm)
+            }
+        }
+    })
+    addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+        override fun onChildViewAttachedToWindow(view: View) {
+            scheduleCovers()
+            requestCardPrewarm()
+        }
+        override fun onChildViewDetachedFromWindow(view: View) = Unit
+    })
+}
+
+internal fun VerticalGridView.requestCardPrewarm() {
+    (getTag(R.id.content_grid_prewarm) as? Runnable)?.run()
+}
+
+internal fun View.contentGridScrollBehavior(): TvGridScrollBehavior? {
+    var ancestor = parent
+    while (ancestor != null && ancestor !is VerticalGridView) ancestor = ancestor.parent
+    return (ancestor as? VerticalGridView)?.scrollBehavior()
+}
+
+internal fun VerticalGridView.requestContentCovers() {
+    (getTag(R.id.content_grid_cover_request) as? Runnable)?.run()
+}
+
+internal fun VerticalGridView.onContentGridKey(event: KeyEvent) {
+    if (!isContentDirection(event.keyCode)) return
+    val behavior = scrollBehavior() ?: return
+    when (event.action) {
+        KeyEvent.ACTION_DOWN -> {
+            val vertical = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+            if (event.repeatCount == 0) {
+                if (behavior.suppressFocusScale) cancelContentGridKey()
+                behavior.startColumn = if (vertical) focusedHomeRow()?.cards?.indexOfFirst { it.root.hasFocus() }
+                    ?.takeIf { it >= 0 } else null
+            }
+            behavior.onKeyDown(event)
+            if (behavior.isHeld && !behavior.suppressFocusScale) {
+                val focused = focusedHomeRow()?.cards?.firstOrNull { it.root.hasFocus() }
+                if (focused != null) {
+                    behavior.suppressFocusScale = true
+                    applyCardFocus(focused.tile, focused = false, animate = false)
+                }
+            }
+        }
+        KeyEvent.ACTION_UP -> {
+            if (behavior.onKeyUp(event.keyCode) && behavior.suppressFocusScale) {
+                post { restoreHeldFocus(behavior) }
+            }
+            requestContentCovers()
+            requestCardPrewarm()
+        }
+    }
+}
+
+private fun VerticalGridView.scrollBehavior() =
+    getTag(R.id.content_grid_scroll_behavior) as? TvGridScrollBehavior
+
+private fun VerticalGridView.focusedHomeRow(): HomeRowAdapter.Holder? {
+    val focused = findFocus() ?: return null
+    return findContainingViewHolder(focused) as? HomeRowAdapter.Holder
+}
+
+private fun VerticalGridView.restoreHeldFocus(behavior: TvGridScrollBehavior) {
+    if (!behavior.suppressFocusScale || behavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+    val row = focusedHomeRow()
+    val column = behavior.startColumn
+    if (row != null && column != null) {
+        val last = row.cards.indexOfLast { it.root.visibility == View.VISIBLE }
+        if (last >= 0) row.cards[column.coerceAtMost(last)].root.requestFocus()
+    }
+    behavior.startColumn = null
+    behavior.suppressFocusScale = false
+    row?.cards?.firstOrNull { it.root.hasFocus() }?.let {
+        applyCardFocus(it.tile, focused = true, animate = true)
+    }
+}
+
+internal fun isContentDirection(keyCode: Int): Boolean = when (keyCode) {
+    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+    else -> false
+}
+
+internal fun VerticalGridView.cancelContentGridKey() {
+    val behavior = scrollBehavior() ?: return
+    behavior.clearHeldKey()
+    behavior.startColumn = null
+    if (behavior.suppressFocusScale) {
+        behavior.suppressFocusScale = false
+        focusedHomeRow()?.cards?.firstOrNull { it.root.hasFocus() }?.let {
+            applyCardFocus(it.tile, focused = true, animate = false)
+        }
+    }
 }

@@ -24,6 +24,10 @@ class AuthorActivity : DesignPointsActivity() {
     private var job: Job? = null
     private var videos = emptyList<CardItem>()
     private var collections = emptyList<VideoCollection>()
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (::binding.isInitialized) binding.list.onContentGridKey(event)
+        return super.dispatchKeyEvent(event)
+    }
     private val videoAdapter = VideoAdapter { index ->
         PlaybackQueue.items = videos; PlaybackQueue.index = index; PlaybackQueue.source = Source.DOUYIN
         PlaybackQueue.nextRecommendationPage = null

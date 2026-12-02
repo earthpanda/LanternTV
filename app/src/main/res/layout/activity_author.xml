@@ -9,5 +9,5 @@
         <TextView android:id="@+id/more" style="@style/LanternAction" android:text="加载更多" android:visibility="gone" />
     </LinearLayout>
     <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CCFFFFFF" android:paddingBottom="10dp" />
-    <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:clipChildren="false" android:clipToPadding="false" />
+    <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="-68pt" android:layout_marginEnd="-68pt" android:clipChildren="false" android:clipToPadding="false" />
 </LinearLayout>

@@ -2,12 +2,15 @@ package com.dongpiandi.douyintv
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.AsyncListDiffer
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.dongpiandi.douyintv.databinding.ActivityLanternBinding
@@ -38,8 +41,46 @@ class LanternActivity : DesignPointsActivity() {
     private var accountSelected = false
     private var cards = emptyList<CardItem>()
     private var openRecommendationOnFirstLoad = true
-    private val adapter = VideoAdapter(::playCard)
-    private val accountAdapter = AccountVideoAdapter(::playCard)
+    private val adapter = HomeRowAdapter(::playCard)
+    private val accountAdapter = HomeRowAdapter(::playCard)
+    private val navigationImagePause by lazy { NavigationImagePause(this) }
+    private val listEntryAnchors = mutableMapOf<Section, View>()
+    private val activeGrid get() = binding.list
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::binding.isInitialized) {
+            val grid = activeGrid
+            grid.onContentGridKey(event)
+            navigationImagePause.onKeyEvent(event, grid)
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                val focused = grid.findFocus()
+                if (focused != null && grid.findContainingViewHolder(focused)?.bindingAdapterPosition == 0) {
+                    // A held Up stops at the first row. A fresh press returns to the list's entry control.
+                    if (event.repeatCount > 0) return true
+                    if (returnFocusAboveList()) {
+                        grid.cancelContentGridKey()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun returnFocusAboveList(): Boolean {
+        val anchor = listEntryAnchors[section]
+        if (anchor != null && anchor.isShown && anchor.requestFocus()) return true
+        val tab = when (section) {
+            Section.RECOMMEND -> binding.douyin
+            Section.LIVE -> binding.live
+            Section.SEARCH -> binding.search
+            Section.WORKS -> binding.works
+            Section.LIKED -> binding.liked
+            Section.FAVORITES -> binding.favorites
+            Section.HISTORY -> binding.history
+            Section.LATER -> binding.later
+        }
+        return tab.requestFocus() || (accountSelected && binding.mine.requestFocus())
+    }
     private fun playCard(index: Int) {
         PlaybackQueue.items = cards
         PlaybackQueue.index = index
@@ -63,21 +104,33 @@ class LanternActivity : DesignPointsActivity() {
             onActionHidden = { binding.mine.requestFocus() },
         )
         PageLoadingIndicator(this, binding.status)
-        binding.list.configureContentGrid()
+        binding.list.configureContentGrid(rows = true)
         binding.list.adapter = adapter
+        val entryControls = setOf(binding.live, binding.douyin, binding.mine, binding.search,
+            binding.works, binding.liked, binding.favorites, binding.history, binding.later, binding.accountSettings)
+        binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
+            if (oldFocus != null && oldFocus in entryControls && newFocus != null &&
+                activeGrid.findFocus() === newFocus) {
+                listEntryAnchors[section] = oldFocus
+            }
+        }
+        binding.list.requestCardPrewarm()
         binding.list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) navigationImagePause.resumeWhenIdle(recyclerView)
+            }
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0 || !hasMore || cards.isEmpty()) return
                 val last = (0 until recyclerView.childCount).maxOfOrNull {
                     recyclerView.getChildAdapterPosition(recyclerView.getChildAt(it))
                 } ?: return
-                if (last >= cards.size - VIDEO_GRID_COLUMNS * 2) loadMore()
+                if ((last + 1) * VIDEO_GRID_COLUMNS >= cards.size - VIDEO_GRID_COLUMNS * 2) loadMore()
             }
         })
         openRecommendationOnFirstLoad = savedInstanceState == null
         binding.douyin.setOnClickListener {
             openRecommendationOnFirstLoad = false
-            if (!accountSelected && section == Section.RECOMMEND && cards.isNotEmpty()) adapter.open(0) else selectFeed(Section.RECOMMEND)
+            if (!accountSelected && section == Section.RECOMMEND && cards.isNotEmpty()) playCard(0) else selectFeed(Section.RECOMMEND)
         }
         binding.search.setOnClickListener { openRecommendationOnFirstLoad = false; showSearch() }
         binding.live.setOnClickListener { openRecommendationOnFirstLoad = false; selectFeed(Section.LIVE) }
@@ -131,6 +184,23 @@ class LanternActivity : DesignPointsActivity() {
         accountLoginPanel.stop()
         super.onDestroy()
     }
+    override fun onPause() {
+        navigationImagePause.release()
+        binding.list.cancelContentGridKey()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!::binding.isInitialized) return
+        if (hasFocus) {
+            binding.list.requestContentCovers()
+        } else {
+            navigationImagePause.release()
+            binding.list.cancelContentGridKey()
+        }
+    }
+
     private enum class Section { RECOMMEND, SEARCH, LIVE, FAVORITES, LATER, HISTORY, WORKS, LIKED }
     private var section = Section.RECOMMEND
     private var keyword = ""
@@ -290,7 +360,7 @@ class LanternActivity : DesignPointsActivity() {
                 accountAdapter.submit(cards)
                 binding.more.visibility = if (hasMore) android.view.View.VISIBLE else android.view.View.GONE
                 binding.status.text = if (cards.isEmpty()) "暂无内容" else if (showAccountTabs) "已加载 ${cards.size} 条${if (hasMore) " · 还有更多" else ""}" else when (requested) { Section.RECOMMEND -> "推荐"; Section.SEARCH -> "搜索：$keyword"; Section.LIVE -> "直播"; Section.FAVORITES -> "我的收藏"; Section.LATER -> "稍后观看"; Section.HISTORY -> "观看历史"; Section.WORKS -> "我的作品"; Section.LIKED -> "我的喜欢" }
-                if (requested == Section.RECOMMEND && openRecommendationOnFirstLoad && cards.isNotEmpty()) { openRecommendationOnFirstLoad = false; adapter.open(0) }
+                if (requested == Section.RECOMMEND && openRecommendationOnFirstLoad && cards.isNotEmpty()) { openRecommendationOnFirstLoad = false; playCard(0) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { binding.status.text = "加载失败：${e.message ?: "网络或平台暂不可用"}" }
         }
@@ -304,69 +374,125 @@ internal fun cardForVideo(video: ShortVideo): CardItem? {
 
 internal const val VIDEO_GRID_COLUMNS = 5
 
+private val CARD_DIFF = object : DiffUtil.ItemCallback<CardItem>() {
+    override fun areItemsTheSame(oldItem: CardItem, newItem: CardItem) =
+        oldItem.id == newItem.id && (oldItem.liveRoom != null) == (newItem.liveRoom != null)
+    override fun areContentsTheSame(oldItem: CardItem, newItem: CardItem) = oldItem == newItem
+}
+
 internal class VideoAdapter(private val onClick: (Int) -> Unit) : RecyclerView.Adapter<VideoAdapter.Holder>() {
-    private var data = emptyList<CardItem>()
-    fun submit(items: List<CardItem>) { data = items; notifyDataSetChanged() }
-    fun open(position: Int) { if (position in data.indices) onClick(position) }
-    class Holder(val binding: ItemVideoCardBinding) : RecyclerView.ViewHolder(binding.root)
+    private val differ = AsyncListDiffer(this, CARD_DIFF)
+    private var latest = emptyList<CardItem>()
+    fun submit(items: List<CardItem>) {
+        if (latest == items) return
+        latest = items.toList()
+        differ.submitList(latest)
+    }
+    class Holder(val binding: ItemVideoCardBinding) : RecyclerView.ViewHolder(binding.root), CardCoverHolder {
+        val cover = CardCoverState(binding.cover)
+        override fun loadPendingCover() = cover.load()
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
         Holder(ItemVideoCardBinding.inflate(LayoutInflater.from(parent.context), parent, false)).also { holder ->
-            val tile = holder.binding.tile
-            tile.outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(view: android.view.View, outline: android.graphics.Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, view.resources.designPoints(12f).toFloat())
-                }
-            }
-            tile.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
-                view.pivotX = (right - left) / 2f
-                view.pivotY = (bottom - top).toFloat()
-            }
-            holder.binding.root.setOnFocusChangeListener { _, focused ->
-                tile.animate().cancel()
-                tile.animate().scaleX(if (focused) 1.05f else 1f).scaleY(if (focused) 1.05f else 1f)
-                    .translationZ(if (focused) tile.resources.designPoints(16f).toFloat() else 0f)
-                    .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0.35f, 0.15f, 0.89f))
-                    .setDuration(170).start()
-            }
+            configureCardFocus(holder.binding.root, holder.binding.tile)
         }
-    override fun getItemCount() = data.size
+    override fun getItemCount() = differ.currentList.size
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val item = data[position]
+        val item = differ.currentList[position]
         holder.binding.title.text = item.title.ifBlank { "视频" }
         val duration = item.video?.durationMs?.takeIf { it > 0 }
-        holder.binding.duration.text = duration?.let(::formatVideoDuration).orEmpty()
-        holder.binding.duration.visibility = if (duration != null) android.view.View.VISIBLE else android.view.View.GONE
-        holder.binding.cover.load(item.cover)
+        holder.binding.tile.setDuration(duration)
+        holder.cover.prepare(item.cover)
+        scheduleAttachedCover(holder)
+        applyCardFocus(holder.binding.tile, holder.binding.root.hasFocus(), animate = false)
         holder.binding.root.contentDescription = listOfNotNull(item.title.takeIf { it.isNotBlank() }, item.author.takeIf { it.isNotBlank() }, duration?.let(::formatVideoDuration)).joinToString("，")
-        holder.binding.root.setOnClickListener { holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let(onClick) }
+        holder.binding.root.setOnClickListener {
+            val index = holder.bindingAdapterPosition
+            val shown = differ.currentList.getOrNull(index)
+            val current = latest.getOrNull(index)
+            if (index != RecyclerView.NO_POSITION && shown != null && current != null && CARD_DIFF.areItemsTheSame(shown, current)) onClick(index)
+        }
+    }
+    override fun onViewRecycled(holder: Holder) {
+        holder.cover.clear()
+        applyCardFocus(holder.binding.tile, focused = false, animate = false)
+        super.onViewRecycled(holder)
+    }
+    override fun onFailedToRecycleView(holder: Holder): Boolean {
+        holder.binding.tile.animate().cancel()
+        return !holder.binding.root.hasTransientState()
     }
 }
 
 internal class AccountVideoAdapter(private val onClick: (Int) -> Unit) : RecyclerView.Adapter<AccountVideoAdapter.Holder>() {
-    private var data = emptyList<CardItem>()
-    fun submit(items: List<CardItem>) { data = items; notifyDataSetChanged() }
-    class Holder(val binding: ItemAccountVideoBinding) : RecyclerView.ViewHolder(binding.root)
+    private val differ = AsyncListDiffer(this, CARD_DIFF)
+    private var latest = emptyList<CardItem>()
+    fun submit(items: List<CardItem>) {
+        if (latest == items) return
+        latest = items.toList()
+        differ.submitList(latest)
+    }
+    class Holder(val binding: ItemAccountVideoBinding) : RecyclerView.ViewHolder(binding.root), CardCoverHolder {
+        val cover = CardCoverState(binding.cover)
+        override fun loadPendingCover() = cover.load()
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
         Holder(ItemAccountVideoBinding.inflate(LayoutInflater.from(parent.context), parent, false)).also { holder ->
-            holder.binding.tile.outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(view: android.view.View, outline: android.graphics.Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, 6f * view.resources.displayMetrics.density)
-                }
-            }
-            holder.binding.root.setOnFocusChangeListener { _, focused ->
-                holder.binding.tile.animate().cancel()
-                holder.binding.tile.animate().scaleX(if (focused) 1.05f else 1f).scaleY(if (focused) 1.05f else 1f)
-                    .translationZ(if (focused) 8f * holder.binding.root.resources.displayMetrics.density else 0f).setDuration(170).start()
-            }
+            configureCardFocus(holder.binding.root, holder.binding.tile)
         }
-    override fun getItemCount() = data.size
+    override fun getItemCount() = differ.currentList.size
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val item = data[position]
+        val item = differ.currentList[position]
         holder.binding.title.text = item.title.ifBlank { "视频" }
-        holder.binding.duration.text = item.video?.durationMs?.takeIf { it > 0 }?.let(::formatVideoDuration).orEmpty()
-        holder.binding.duration.visibility = if (item.video?.durationMs?.let { it > 0 } == true) android.view.View.VISIBLE else android.view.View.GONE
-        holder.binding.cover.load(item.cover)
-        holder.binding.root.setOnClickListener { holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let(onClick) }
+        holder.binding.tile.setDuration(item.video?.durationMs)
+        holder.cover.prepare(item.cover)
+        scheduleAttachedCover(holder)
+        applyCardFocus(holder.binding.tile, holder.binding.root.hasFocus(), animate = false)
+        holder.binding.root.setOnClickListener {
+            val index = holder.bindingAdapterPosition
+            val shown = differ.currentList.getOrNull(index)
+            val current = latest.getOrNull(index)
+            if (index != RecyclerView.NO_POSITION && shown != null && current != null && CARD_DIFF.areItemsTheSame(shown, current)) onClick(index)
+        }
+    }
+    override fun onViewRecycled(holder: Holder) {
+        holder.cover.clear()
+        applyCardFocus(holder.binding.tile, focused = false, animate = false)
+        super.onViewRecycled(holder)
+    }
+    override fun onFailedToRecycleView(holder: Holder): Boolean {
+        holder.binding.tile.animate().cancel()
+        return !holder.binding.root.hasTransientState()
+    }
+}
+
+private val cardFocusInterpolator = android.view.animation.PathInterpolator(0.3f, 0.35f, 0.15f, 0.89f)
+
+internal fun configureCardFocus(root: android.view.View, tile: android.view.View) {
+    tile.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
+        view.pivotX = (right - left) / 2f
+        view.pivotY = (bottom - top).toFloat()
+    }
+    root.setOnFocusChangeListener { view, focused ->
+        val behavior = view.contentGridScrollBehavior()
+        if (behavior?.suppressFocusScale != true) {
+            applyCardFocus(tile, focused, animate = behavior?.isSinglePress != false)
+        }
+    }
+}
+
+internal fun applyCardFocus(tile: android.view.View, focused: Boolean, animate: Boolean) {
+    val scale = if (focused) 1.05f else 1f
+    val lift = if (focused) tile.resources.designPoints(16f).toFloat() else 0f
+    tile.animate().cancel()
+    if (animate) {
+        tile.animate().scaleX(scale).scaleY(scale).translationZ(lift)
+            .setInterpolator(cardFocusInterpolator)
+            .setDuration(170).start()
+    } else {
+        tile.scaleX = scale
+        tile.scaleY = scale
+        tile.translationZ = lift
     }
 }
 
