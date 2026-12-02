@@ -10,6 +10,10 @@ import android.widget.TextView
 class VideoTile @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
     private lateinit var durationView: TextView
 
+    init {
+        clipToOutline = true
+    }
+
     override fun onViewAdded(child: View) {
         super.onViewAdded(child)
         if (child.id == R.id.duration) durationView = child as TextView

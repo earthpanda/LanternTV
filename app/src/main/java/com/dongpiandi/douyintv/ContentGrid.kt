@@ -14,7 +14,7 @@ internal fun VerticalGridView.configureContentGrid(rows: Boolean = false) {
     setColumnWidth(if (rows) cardWidth * VIDEO_GRID_COLUMNS + gap * (VIDEO_GRID_COLUMNS - 1) else cardWidth)
     setHorizontalSpacing(gap)
     setVerticalSpacing(gap)
-    val edge = resources.designPoints(68f)
+    val edge = resources.getDimensionPixelSize(R.dimen.lantern_content_grid_inset)
     setPadding(edge, resources.designPoints(12f), edge, resources.designPoints(12f))
     clipChildren = false
     clipToPadding = false

@@ -3,7 +3,12 @@
     <FrameLayout android:id="@+id/video_frame" android:layout_width="match_parent" android:layout_height="match_parent">
         <SurfaceView android:id="@+id/video" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="center" />
     </FrameLayout>
-    <ImageView android:id="@+id/video_cover" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:scaleType="fitCenter" android:contentDescription="@null" />
+    <FrameLayout android:id="@+id/video_cover" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:background="@color/black">
+        <ImageView android:id="@+id/video_cover_image" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:background="@drawable/lantern_video_card_placeholder"
+            android:scaleType="centerCrop" android:contentDescription="@null" />
+    </FrameLayout>
     <LinearLayout android:id="@+id/bottom_controls" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:orientation="vertical" android:paddingStart="76pt" android:paddingEnd="76pt" android:paddingTop="105pt" android:paddingBottom="48pt" android:background="@drawable/lantern_player_bottom_scrim"
         android:clickable="true" android:focusable="false">
         <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="32pt" android:textStyle="bold" android:maxLines="2" />

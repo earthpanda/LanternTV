@@ -5,19 +5,14 @@ import androidx.leanback.widget.VerticalGridView
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
-import com.bumptech.glide.load.resource.bitmap.CenterCrop
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 
-/** Bind and clear images in the same way as the PlayTV library cards. */
 internal object CardImageLoader {
     fun loadCover(view: ImageView, url: String?) {
         if (url.isNullOrBlank()) { clear(view); return }
-        val resources = view.resources
         Glide.with(view)
             .load(url)
             .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
-            .override(resources.designPoints(334.4f).coerceAtLeast(1), resources.designPoints(188.1f).coerceAtLeast(1))
-            .transform(CenterCrop(), RoundedCorners(resources.designPoints(12f).coerceAtLeast(1)))
+            .dontTransform()
             .dontAnimate()
             .into(view)
     }

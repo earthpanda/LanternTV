@@ -1,5 +1,12 @@
 package com.dongpiandi.douyintv.data
 
+import com.dongpiandi.douyintv.VIDEO_GRID_COLUMNS
+
+internal const val INITIAL_FEED_PAGES = 3
+
+internal fun isNearFeedEnd(itemCount: Int, lastSeenIndex: Int): Boolean =
+    lastSeenIndex >= 0 && lastSeenIndex >= itemCount - VIDEO_GRID_COLUMNS * 2
+
 /** Preserve the order already shown to the user while dropping repeated content IDs. */
 internal fun <T> appendUniqueFeedItems(existing: List<T>, batch: List<T>, id: (T) -> String): List<T> {
     val known = existing.mapTo(mutableSetOf(), id)

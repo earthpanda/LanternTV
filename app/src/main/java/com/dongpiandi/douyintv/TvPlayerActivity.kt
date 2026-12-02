@@ -15,7 +15,6 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.Gravity
 import android.widget.FrameLayout
-import com.bumptech.glide.Glide
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -149,6 +148,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         PlaybackQueue.homeFeed = null
         binding = ActivityTvPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.videoCoverImage.clipToOutline = true
         playbackPreferences = PlaybackPreferences(this)
         danmakuEnabled = playbackPreferences.danmakuEnabled
         applyDanmakuAppearance()
@@ -264,9 +264,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         queuedSeekTarget = null
         pendingSeekTarget = null
         binding.videoCover.visibility = View.VISIBLE
-        Glide.with(binding.videoCover).clear(binding.videoCover)
-        binding.videoCover.setImageDrawable(null)
-        if (!item.cover.isNullOrBlank()) Glide.with(binding.videoCover).load(item.cover).fitCenter().dontAnimate().into(binding.videoCover)
+        CardImageLoader.loadCover(binding.videoCoverImage, item.cover)
         binding.title.text = item.title.ifBlank { "视频" }
         binding.eyebrow.text = item.video?.let { "@${item.author}   赞 ${it.likeCount} · 评论 ${it.commentCount}   ${formatVideoDuration(it.durationMs)}" } ?: "直播 · ${item.author}"
         listOf(binding.actionComments, binding.actionDanmaku).forEach { it.visibility = if (item.video != null) View.VISIBLE else View.GONE }

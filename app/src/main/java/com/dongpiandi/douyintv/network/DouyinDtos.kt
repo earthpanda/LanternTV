@@ -90,6 +90,7 @@ data class UserProfileDto(
     val favoriting_count: Long = 0,
     val signature: String = "",
     val follow_status: Int = 0,
+    val aweme_count: Long? = null,
 )
 
 @Serializable

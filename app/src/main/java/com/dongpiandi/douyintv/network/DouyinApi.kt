@@ -1401,6 +1401,7 @@ class DouyinApi(
         signature = dto.signature.trim(),
         uid = dto.uid.trim(),
         followStatus = dto.follow_status,
+        awemeCount = dto.aweme_count,
     )
 
     private fun mapComment(dto: CommentDto): ShortComment? {

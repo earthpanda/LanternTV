@@ -3,7 +3,9 @@ package com.dongpiandi.douyintv
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dongpiandi.douyintv.contract.DouyinContentGateway
+import com.dongpiandi.douyintv.data.INITIAL_FEED_PAGES
 import com.dongpiandi.douyintv.data.appendUniqueFeedItems
+import com.dongpiandi.douyintv.data.isNearFeedEnd
 import com.dongpiandi.douyintv.data.nextLivePageOffset
 import com.dongpiandi.douyintv.model.UserProfile
 import com.dongpiandi.douyintv.network.DouyinSessionExpiredException
@@ -61,7 +63,6 @@ internal class HomeViewModel(
 ) : ViewModel() {
     private companion object {
         val timingLogger: Logger = Logger.getLogger("LanternHttpTiming")
-        const val INITIAL_FEED_PAGES = 3
         const val LIVE_PREFETCH_DELAY_MS = 150L
         const val LIVE_PREFETCH_MAX_AGE_NS = 60_000_000_000L
     }
@@ -228,7 +229,7 @@ internal class HomeViewModel(
     }
 
     private fun nearEnd(page: Page, lastSeenIndex: Int) =
-        lastSeenIndex >= page.state.cards.size - VIDEO_GRID_COLUMNS * 2
+        isNearFeedEnd(page.state.cards.size, lastSeenIndex)
 
     private fun pagesToRequest(page: Page) = when {
         page.remainingInitialPages > 0 -> page.remainingInitialPages

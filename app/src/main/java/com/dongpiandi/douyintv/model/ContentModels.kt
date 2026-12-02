@@ -90,6 +90,7 @@ data class UserProfile(
     val signature: String,
     val uid: String = "",
     val followStatus: Int = 0,
+    val awemeCount: Long? = null,
 )
 
 data class LiveRoom(

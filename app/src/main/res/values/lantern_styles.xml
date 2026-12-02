@@ -80,4 +80,36 @@
         <item name="android:gravity">center</item><item name="android:textColor">#BEC6C1</item>
         <item name="android:textSize">14sp</item><item name="android:lineSpacingExtra">6dp</item>
     </style>
+    <style name="LanternAccountTab" parent="LanternHomeTab">
+        <item name="android:layout_height">48pt</item>
+        <item name="android:layout_marginEnd">10pt</item>
+        <item name="android:paddingHorizontal">22pt</item>
+        <item name="android:textSize">24pt</item>
+    </style>
+    <style name="LanternAuthorStat">
+        <item name="android:layout_width">104pt</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">18pt</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="LanternAuthorStatValue">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">33pt</item>
+        <item name="android:gravity">center</item>
+        <item name="android:text">—</item>
+        <item name="android:textColor">@color/lantern_home_foreground</item>
+        <item name="android:textSize">24pt</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+    <style name="LanternAuthorStatLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">22pt</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/lantern_home_foreground</item>
+        <item name="android:textSize">17pt</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
 </resources>
