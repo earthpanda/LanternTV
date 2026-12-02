@@ -4,16 +4,7 @@
     android:layout_height="match_parent"
     android:visibility="gone">
 
-    <FrameLayout
-        android:id="@+id/login_web_host"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:alpha="0"
-        android:descendantFocusability="blocksDescendants"
-        android:importantForAccessibility="noHideDescendants" />
-
     <LinearLayout
-        android:id="@+id/login_content"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
@@ -52,6 +43,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/login_qr_panel"
             android:layout_width="400pt"
             android:layout_height="wrap_content"
             android:layout_marginStart="250pt"
@@ -93,6 +85,58 @@
                 android:text="@string/account_login_loading"
                 android:textColor="@color/lantern_home_tab_text"
                 android:textSize="22pt" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/login_sms_panel"
+            android:layout_width="400pt"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="250pt"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/login_sms_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:text="@string/account_login_sms_title"
+                android:textColor="@color/lantern_home_foreground"
+                android:textSize="24pt" />
+
+            <EditText
+                android:id="@+id/login_sms_code"
+                android:layout_width="match_parent"
+                android:layout_height="64pt"
+                android:layout_marginTop="12pt"
+                android:gravity="center"
+                android:hint="@string/account_login_sms_code"
+                android:imeOptions="actionDone"
+                android:importantForAutofill="no"
+                android:inputType="numberPassword"
+                android:maxLength="8"
+                android:saveEnabled="false"
+                android:singleLine="true"
+                android:textColor="@color/lantern_home_foreground"
+                android:textSize="26pt" />
+
+            <TextView
+                android:id="@+id/login_sms_send"
+                style="@style/LanternHomeTab"
+                android:layout_marginTop="8pt"
+                android:text="@string/account_login_sms_send" />
+
+            <TextView
+                android:id="@+id/login_sms_submit"
+                style="@style/LanternHomeTab"
+                android:text="@string/account_login_sms_submit" />
+
+            <TextView
+                android:id="@+id/login_sms_cancel"
+                style="@style/LanternHomeTab"
+                android:text="@string/account_login_sms_cancel" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

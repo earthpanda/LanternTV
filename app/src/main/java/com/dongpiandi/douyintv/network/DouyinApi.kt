@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -962,7 +963,11 @@ class DouyinApi(
         return ensureTtwid()
     }
 
-    private suspend fun ensureTtwid(): String? {
+    internal suspend fun ttwidForQrLogin(): String? = withTimeoutOrNull(2_000L) {
+        ensureTtwid(callTimeoutMs = 2_000L)
+    }
+
+    private suspend fun ensureTtwid(callTimeoutMs: Long? = null): String? {
         identityStore.ttwid()?.takeIf { it.isNotBlank() }?.let { return it }
         return ttwidMutex.withLock {
             identityStore.ttwid()?.takeIf { it.isNotBlank() }?.let { return@withLock it }
@@ -977,7 +982,9 @@ class DouyinApi(
                 .post(body)
                 .build()
             runCatching {
-                client.newCall(request).execute().use { response ->
+                val call = client.newCall(request)
+                if (callTimeoutMs != null) call.timeout().timeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+                call.execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     response.headers.values("Set-Cookie")
                         .firstNotNullOfOrNull { parseCookieValue(it, "ttwid") }

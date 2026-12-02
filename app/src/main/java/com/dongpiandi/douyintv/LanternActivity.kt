@@ -112,7 +112,8 @@ class LanternActivity : DesignPointsActivity() {
         setContentView(binding.root)
         accountLoginPanel = AccountLoginPanel(
             binding.accountLogin,
-            (application as DouyinTvApplication).container.sessionStore,
+            lifecycleScope,
+            (application as DouyinTvApplication).container.qrLogin,
             onSignedIn = {
                 binding.mine.requestFocus()
                 refreshAccount()
@@ -337,7 +338,8 @@ class LanternActivity : DesignPointsActivity() {
     private fun requireAccountLogin() {
         binding.mine.requestFocus()
         val container = (application as DouyinTvApplication).container
-        container.sessionStore.clearDouyinLogin()
+        accountLoginPanel.stop()
+        container.qrLogin.signOut()
         homeViewModel.clearProfile()
         homeViewModel.pauseList()
         loadingIndicator.setLoading(false)

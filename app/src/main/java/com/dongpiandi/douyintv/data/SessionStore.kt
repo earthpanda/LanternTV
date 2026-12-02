@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import org.json.JSONObject
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -17,13 +18,7 @@ class SessionStore(context: Context) {
     fun cookieHeader(): String? {
         val encoded = preferences.getString(KEY_COOKIE, null) ?: return null
         return runCatching {
-            val combined = Base64.decode(encoded, Base64.NO_WRAP)
-            if (combined.size <= IV_SIZE) return@runCatching null
-            val iv = combined.copyOfRange(0, IV_SIZE)
-            val payload = combined.copyOfRange(IV_SIZE, combined.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(payload), Charsets.UTF_8)
+            decrypt(encoded)
         }.getOrNull()?.takeIf { SessionCookie.hasSession(it) }
     }
 
@@ -31,13 +26,31 @@ class SessionStore(context: Context) {
     fun saveCookieHeader(cookieHeader: String): Boolean {
         if (!SessionCookie.hasSession(cookieHeader)) return false
         return runCatching {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-            val payload = cipher.doFinal(cookieHeader.toByteArray(Charsets.UTF_8))
-            val combined = cipher.iv + payload
-            preferences.edit()
-                .putString(KEY_COOKIE, Base64.encodeToString(combined, Base64.NO_WRAP))
-                .apply()
+            val sameSession = cookieHeader()?.let(SessionCookie::loginSessionFingerprint) ==
+                SessionCookie.loginSessionFingerprint(cookieHeader)
+            preferences.edit().putString(KEY_COOKIE, encrypt(cookieHeader)).apply {
+                if (!sameSession) remove(KEY_DEVICE_TICKET)
+            }.apply()
+            true
+        }.getOrDefault(false)
+    }
+
+    @Synchronized
+    internal fun saveLoginSession(cookieHeader: String, serverTicket: String?, privateKey: ByteArray): Boolean {
+        if (!SessionCookie.hasSession(cookieHeader)) return false
+        return runCatching {
+            val encryptedCookies = encrypt(cookieHeader)
+            val encryptedTicket = serverTicket?.let {
+                val ticket = JSONObject()
+                    .put("server_data", it)
+                    .put("private_key", Base64.encodeToString(privateKey, Base64.NO_WRAP))
+                    .put("session", SessionCookie.loginSessionFingerprint(cookieHeader))
+                encrypt(ticket.toString())
+            }
+            preferences.edit().putString(KEY_COOKIE, encryptedCookies).apply {
+                if (encryptedTicket == null) remove(KEY_DEVICE_TICKET)
+                else putString(KEY_DEVICE_TICKET, encryptedTicket)
+            }.apply()
             true
         }.getOrDefault(false)
     }
@@ -76,6 +89,21 @@ class SessionStore(context: Context) {
     fun hasSessionCookie(cookieHeader: String): Boolean =
         SessionCookie.hasSession(cookieHeader)
 
+    private fun encrypt(value: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
+    private fun decrypt(value: String): String? {
+        val combined = Base64.decode(value, Base64.NO_WRAP)
+        if (combined.size <= IV_SIZE) return null
+        val iv = combined.copyOfRange(0, IV_SIZE)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(combined, IV_SIZE, combined.size - IV_SIZE), Charsets.UTF_8)
+    }
+
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
@@ -100,6 +128,7 @@ class SessionStore(context: Context) {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "douyin_tv_session"
         const val KEY_COOKIE = "cookie_ciphertext"
+        const val KEY_DEVICE_TICKET = "device_ticket_ciphertext"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_SIZE = 12
     }

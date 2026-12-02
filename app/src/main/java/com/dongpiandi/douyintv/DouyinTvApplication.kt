@@ -7,6 +7,7 @@ import com.dongpiandi.douyintv.data.PlaybackProgressStore
 import com.dongpiandi.douyintv.data.SessionStore
 import com.dongpiandi.douyintv.network.AbogusSigner
 import com.dongpiandi.douyintv.network.DouyinApi
+import com.dongpiandi.douyintv.network.DouyinQrLogin
 import com.dongpiandi.douyintv.network.DouyinWebTransport
 import com.dongpiandi.douyintv.contract.DouyinContentGateway
 import com.dongpiandi.douyintv.data.ExistingDouyinContentGateway
@@ -35,4 +36,5 @@ class AppContainer(application: Application) {
         signer = signer,
         webTransport = webTransport,
     )
+    internal val qrLogin = DouyinQrLogin(sessionStore, identityStore, signer, api::ttwidForQrLogin)
 }
