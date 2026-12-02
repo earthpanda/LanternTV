@@ -1,6 +1,7 @@
 package com.dongpiandi.douyintv
 
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -19,6 +20,7 @@ internal class HomeRowAdapter(
 ) : RecyclerView.Adapter<HomeRowAdapter.Holder>() {
     private companion object {
         val titleTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val focusedState = intArrayOf(android.R.attr.state_focused)
     }
     private data class Row(val index: Int, val cards: List<CardItem>)
 
@@ -35,9 +37,27 @@ internal class HomeRowAdapter(
         differ.submitList(latest.chunked(VIDEO_GRID_COLUMNS).mapIndexed { index, cards -> Row(index, cards) })
     }
 
-    internal class Card(val root: View, val tile: VideoTile, val title: TextView, private val cover: CardCoverState) {
+    internal class Card(
+        val root: View,
+        val tile: VideoTile,
+        private val title: TextView,
+        private val cover: CardCoverState,
+        private val focusRing: Drawable?,
+        private val normalTitleColor: Int,
+        private val focusedTitleColor: Int,
+    ) {
         private var boundItem: CardItem? = null
         private var detailsPending = false
+        private var showsFocus = false
+
+        fun setFocusVisual(focused: Boolean, animate: Boolean) {
+            if (showsFocus != focused) {
+                showsFocus = focused
+                tile.foreground = if (focused) focusRing else null
+                title.setTextColor(if (focused) focusedTitleColor else normalTitleColor)
+            }
+            applyCardFocus(tile, focused, animate)
+        }
 
         fun bind(item: CardItem?) {
             root.visibility = if (item == null) View.GONE else View.VISIBLE
@@ -75,7 +95,7 @@ internal class HomeRowAdapter(
             detailsPending = false
             tile.hideDuration()
             root.contentDescription = null
-            applyCardFocus(tile, focused = false, animate = false)
+            setFocusVisual(focused = false, animate = false)
         }
     }
 
@@ -91,7 +111,7 @@ internal class HomeRowAdapter(
         }
     }
 
-    // Inflate one card per idle step, so preparing a row does not create five cards in one frame.
+    // Create one card per idle step so that preparing a row fits between frames.
     fun prewarmStep(parent: RecyclerView) {
         if (parent.adapter !== this) return
         precreatedCards.addLast(createCard(parent))
@@ -107,13 +127,13 @@ internal class HomeRowAdapter(
         val root = FrameLayout(context).apply {
             isFocusable = true
             isClickable = true
+            defaultFocusHighlightEnabled = false
             clipChildren = false
             clipToPadding = false
         }
         val tile = VideoTile(context).apply {
             id = R.id.tile
             setBackgroundResource(R.drawable.lantern_video_card_placeholder)
-            foreground = context.getDrawable(R.drawable.lantern_video_card_border)
             isDuplicateParentStateEnabled = true
         }
         val cover = ImageView(context).apply {
@@ -135,20 +155,23 @@ internal class HomeRowAdapter(
         })
         root.addView(tile, FrameLayout.LayoutParams(match, resources.designPoints(188.1f)))
 
+        val titleColors = context.getColorStateList(R.color.lantern_card_title)
         val title = TextView(context).apply {
             id = R.id.title
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
-            isDuplicateParentStateEnabled = true
             typeface = titleTypeface
-            setTextColor(context.getColorStateList(R.color.lantern_card_title))
+            setTextColor(titleColors.defaultColor)
             setTextSize(TypedValue.COMPLEX_UNIT_PT, 21f)
         }
         root.addView(title, FrameLayout.LayoutParams(match, resources.designPoints(28f)).apply {
             topMargin = resources.designPoints(200.1f)
         })
-        configureCardFocus(root, tile)
-        return Card(root, tile, title, CardCoverState(cover))
+        return Card(
+            root, tile, title, CardCoverState(cover),
+            context.getDrawable(R.drawable.lantern_video_card_border),
+            titleColors.defaultColor, titleColors.getColorForState(focusedState, titleColors.defaultColor),
+        ).also { configureCardFocus(root, tile, it::setFocusVisual) }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {

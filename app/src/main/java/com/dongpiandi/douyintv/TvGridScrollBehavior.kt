@@ -20,8 +20,10 @@ internal class TvGridScrollBehavior(private val density: Float) : BaseGridView.S
     private var lastDown = 0L
     private var heldKey = KeyEvent.KEYCODE_UNKNOWN
     val isHeld: Boolean get() = heldKey != KeyEvent.KEYCODE_UNKNOWN
-    var suppressFocusScale = false
+    var suppressFocusVisuals = false
     var startColumn: Int? = null
+    var focusRestoreAttempts = 0
+    var focusRestoreVersion = 0
     val isSinglePress: Boolean get() = input == Input.SINGLE
     val isRecentlyNavigated: Boolean get() = SystemClock.uptimeMillis() - lastDown < 300L
 

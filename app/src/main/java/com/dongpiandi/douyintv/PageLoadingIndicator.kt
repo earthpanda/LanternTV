@@ -6,7 +6,6 @@ import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.animation.LinearInterpolator
@@ -16,8 +15,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
 
-/** PlayTV-style loading card tied to the page's existing loading status. */
-internal class PageLoadingIndicator(private val activity: Activity, status: TextView) {
+/** Page loading indicator with a status-label fallback for existing callers. */
+internal class PageLoadingIndicator(
+    private val activity: Activity,
+    status: TextView,
+    followStatusLoading: Boolean = true,
+) {
     private val host = activity.findViewById<FrameLayout>(android.R.id.content)
     private val icon = ImageView(activity).apply {
         setImageResource(R.drawable.lantern_loading_indicator)
@@ -35,14 +38,7 @@ internal class PageLoadingIndicator(private val activity: Activity, status: Text
         }
         elevation = resources.designPoints(16f).toFloat()
         addView(icon, LinearLayout.LayoutParams(resources.designPoints(32f), resources.designPoints(32f)))
-        addView(TextView(context).apply {
-            text = "加载中"
-            setTextColor(Color.parseColor("#F2FFFFFF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_PT, 14f)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = resources.designPoints(8f) })
+        contentDescription = "加载中"
         visibility = View.GONE
     }
     private val spinner = ObjectAnimator.ofFloat(icon, View.ROTATION, 0f, 360f).apply {
@@ -55,12 +51,12 @@ internal class PageLoadingIndicator(private val activity: Activity, status: Text
         host.addView(card, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         status.doAfterTextChanged { text ->
             val message = text?.toString().orEmpty()
-            val loading = message.startsWith("正在加载") || message.startsWith("正在读取账号资料")
-            card.visibility = if (loading) View.VISIBLE else View.GONE
-            val started = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
-                ?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
-            if (loading && started && !spinner.isStarted) spinner.start()
-            if (!loading) { spinner.cancel(); icon.rotation = 0f }
+            if (message.startsWith("加载失败") || message.startsWith("账号资料加载失败")) {
+                android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+            if (followStatusLoading) {
+                setLoading(message.startsWith("正在加载") || message.startsWith("正在读取账号资料"))
+            }
         }
         (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.addObserver(
             object : androidx.lifecycle.DefaultLifecycleObserver {
@@ -76,5 +72,17 @@ internal class PageLoadingIndicator(private val activity: Activity, status: Text
                 }
             }
         )
+    }
+
+    fun setLoading(loading: Boolean) {
+        card.visibility = if (loading) View.VISIBLE else View.GONE
+        if (loading) {
+            val started = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+                ?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) ?: true
+            if (started && !spinner.isStarted) spinner.start()
+        } else if (spinner.isStarted) {
+            spinner.cancel()
+            icon.rotation = 0f
+        }
     }
 }

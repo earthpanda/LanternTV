@@ -88,7 +88,7 @@ internal fun VerticalGridView.configureContentGrid(rows: Boolean = false) {
     addOnScrollListener(object : RecyclerView.OnScrollListener() {
         override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
             if (newState == RecyclerView.SCROLL_STATE_IDLE) {
-                restoreHeldFocus(scrollBehavior)
+                scheduleHeldFocusRestore(scrollBehavior)
                 scheduleCovers()
                 requestCardPrewarm()
             } else {
@@ -127,22 +127,24 @@ internal fun VerticalGridView.onContentGridKey(event: KeyEvent) {
         KeyEvent.ACTION_DOWN -> {
             val vertical = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             if (event.repeatCount == 0) {
-                if (behavior.suppressFocusScale) cancelContentGridKey()
+                if (behavior.suppressFocusVisuals) cancelContentGridKey()
                 behavior.startColumn = if (vertical) focusedHomeRow()?.cards?.indexOfFirst { it.root.hasFocus() }
                     ?.takeIf { it >= 0 } else null
             }
             behavior.onKeyDown(event)
-            if (behavior.isHeld && !behavior.suppressFocusScale) {
+            if (behavior.isHeld && !behavior.suppressFocusVisuals) {
                 val focused = focusedHomeRow()?.cards?.firstOrNull { it.root.hasFocus() }
                 if (focused != null) {
-                    behavior.suppressFocusScale = true
-                    applyCardFocus(focused.tile, focused = false, animate = false)
+                    behavior.suppressFocusVisuals = true
+                    behavior.focusRestoreAttempts = 0
+                    behavior.focusRestoreVersion++
+                    focused.setFocusVisual(focused = false, animate = false)
                 }
             }
         }
         KeyEvent.ACTION_UP -> {
-            if (behavior.onKeyUp(event.keyCode) && behavior.suppressFocusScale) {
-                post { restoreHeldFocus(behavior) }
+            if (behavior.onKeyUp(event.keyCode) && behavior.suppressFocusVisuals) {
+                scheduleHeldFocusRestore(behavior)
             }
             requestContentCovers()
             requestCardPrewarm()
@@ -158,18 +160,51 @@ private fun VerticalGridView.focusedHomeRow(): HomeRowAdapter.Holder? {
     return findContainingViewHolder(focused) as? HomeRowAdapter.Holder
 }
 
-private fun VerticalGridView.restoreHeldFocus(behavior: TvGridScrollBehavior) {
-    if (!behavior.suppressFocusScale || behavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+private fun VerticalGridView.scheduleHeldFocusRestore(behavior: TvGridScrollBehavior) {
+    if (!behavior.suppressFocusVisuals || behavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+    val version = ++behavior.focusRestoreVersion
+    // Leanback can still be delivering the last pending move when it first reports idle.
+    postOnAnimationDelayed({
+        if (behavior.focusRestoreVersion == version) restoreHeldFocus(behavior, version)
+    }, 64L)
+}
+
+private fun VerticalGridView.restoreHeldFocus(behavior: TvGridScrollBehavior, version: Int) {
+    if (behavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+    if (!hasFocus()) {
+        cancelContentGridKey()
+        return
+    }
+    fun retry() {
+        if (++behavior.focusRestoreAttempts <= 5) scheduleHeldFocusRestore(behavior)
+    }
+    if (isComputingLayout || isLayoutRequested) {
+        retry()
+        return
+    }
     val row = focusedHomeRow()
     val column = behavior.startColumn
-    if (row != null && column != null) {
-        val last = row.cards.indexOfLast { it.root.visibility == View.VISIBLE }
-        if (last >= 0) row.cards[column.coerceAtMost(last)].root.requestFocus()
+    val target = row?.let {
+        if (column == null) it.cards.firstOrNull { card -> card.root.hasFocus() }
+        else it.cards.getOrNull(column)?.takeIf { card -> card.root.visibility == View.VISIBLE }
+            ?: it.cards.lastOrNull { card -> card.root.visibility == View.VISIBLE }
     }
-    behavior.startColumn = null
-    behavior.suppressFocusScale = false
-    row?.cards?.firstOrNull { it.root.hasFocus() }?.let {
-        applyCardFocus(it.tile, focused = true, animate = true)
+    if (target != null && !target.root.hasFocus()) target.root.requestFocus()
+    if (target == null || !target.root.hasFocus()) {
+        retry()
+        return
+    }
+
+    postOnAnimation {
+        if (behavior.focusRestoreVersion != version || behavior.isHeld ||
+            scrollState != RecyclerView.SCROLL_STATE_IDLE) return@postOnAnimation
+        if (focusedHomeRow() !== row || !target.root.hasFocus()) {
+            retry()
+            return@postOnAnimation
+        }
+        behavior.startColumn = null
+        behavior.suppressFocusVisuals = false
+        target.setFocusVisual(focused = true, animate = true)
     }
 }
 
@@ -183,10 +218,11 @@ internal fun VerticalGridView.cancelContentGridKey() {
     val behavior = scrollBehavior() ?: return
     behavior.clearHeldKey()
     behavior.startColumn = null
-    if (behavior.suppressFocusScale) {
-        behavior.suppressFocusScale = false
+    behavior.focusRestoreVersion++
+    if (behavior.suppressFocusVisuals) {
+        behavior.suppressFocusVisuals = false
         focusedHomeRow()?.cards?.firstOrNull { it.root.hasFocus() }?.let {
-            applyCardFocus(it.tile, focused = true, animate = false)
+            it.setFocusVisual(focused = true, animate = false)
         }
     }
 }
