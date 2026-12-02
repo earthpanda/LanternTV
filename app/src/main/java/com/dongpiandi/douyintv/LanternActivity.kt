@@ -65,6 +65,12 @@ class LanternActivity : DesignPointsActivity() {
                 (if (grid === binding.list) binding.liveList else binding.list).onContentGridKey(event)
             }
             navigationImagePause.onKeyEvent(event, grid)
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                showAccountTabs && binding.mine.hasFocus()
+            ) {
+                if (event.repeatCount > 0) return true
+                if (focusAccountSection() || binding.accountLogout.requestFocus()) return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                 val focused = grid.findFocus()
                 if (focused != null && grid.findContainingViewHolder(focused)?.bindingAdapterPosition == 0) {
@@ -81,9 +87,19 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun returnFocusAboveList(): Boolean {
+        if (showAccountTabs) return focusAccountSection() || binding.mine.requestFocus()
         val anchor = listEntryAnchors[section]
         if (anchor != null && anchor.isShown && anchor.requestFocus()) return true
-        val tab = when (section) {
+        return tabForSection(section).requestFocus() || (accountSelected && binding.mine.requestFocus())
+    }
+
+    private fun focusAccountSection(): Boolean {
+        val tab = tabForSection(accountSection)
+        return tab.isShown && tab.requestFocus()
+    }
+
+    private fun tabForSection(section: Section): View =
+        when (section) {
             Section.RECOMMEND -> binding.douyin
             Section.LIVE -> binding.live
             Section.SEARCH -> binding.search
@@ -93,8 +109,7 @@ class LanternActivity : DesignPointsActivity() {
             Section.HISTORY -> binding.history
             Section.LATER -> binding.later
         }
-        return tab.requestFocus() || (accountSelected && binding.mine.requestFocus())
-    }
+
     private fun playCard(index: Int) {
         val page = homeViewModel.state.value
         if (page.section != section || page.cards.getOrNull(index) == null) return
@@ -164,11 +179,17 @@ class LanternActivity : DesignPointsActivity() {
             binding.mine.requestFocus()
             refreshAccount()
         }
-        binding.favorites.setOnClickListener { section = Section.FAVORITES; load() }
-        binding.later.setOnClickListener { section = Section.LATER; load() }
-        binding.history.setOnClickListener { section = Section.HISTORY; load() }
-        binding.works.setOnClickListener { section = Section.WORKS; load() }
-        binding.liked.setOnClickListener { section = Section.LIKED; load() }
+        Section.accountSections.forEach { target ->
+            val tab = tabForSection(target)
+            tab.nextFocusUpId = binding.mine.id
+            tab.setOnClickListener {
+                section = target
+                load()
+            }
+            tab.setOnFocusChangeListener { _, focused ->
+                if (focused) selectAccountSection(target)
+            }
+        }
         binding.accountLogout.setOnClickListener { requireAccountLogin() }
         binding.douyin.requestFocus()
         binding.live.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.LIVE) }
@@ -280,6 +301,13 @@ class LanternActivity : DesignPointsActivity() {
         binding.mine.isSelected = true
         refreshAccount()
     }
+    private fun selectAccountSection(target: Section) {
+        if (!showAccountTabs || target !in accountSections || section == target) return
+        section = target
+        load()
+        binding.list.setSelectedPosition(0)
+    }
+
     private fun showSearch() {
         if (!searchEnabled) return
         searchLauncher.launch(Intent(this, SearchActivity::class.java)
