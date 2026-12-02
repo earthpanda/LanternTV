@@ -17,7 +17,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val SHORT_VIDEO_BUFFER_TARGET_MS = 1_500
 
 /** Owns the next item's route and, when supported, a prepared playback session. */
-internal class PlaybackWarmup(val itemId: String, val urls: List<String>, val bridge: MediaProxy) : Closeable {
+internal class PlaybackWarmup(
+    private val itemId: String,
+    private val candidates: List<String>,
+    val urls: List<String>,
+    private val cookie: String?,
+) : Closeable {
+    val bridge = MediaProxy(urls.first(), Source.DOUYIN, cookie)
+
+    fun matches(itemId: String, candidates: List<String>, cookie: String?): Boolean =
+        this.itemId == itemId && this.cookie == cookie && this.candidates == candidates &&
+            urls.firstOrNull() in candidates
+
     @Volatile var warmed: Boolean = false
         private set
     private var standbyPlayer: AndroidPlayer? = null

@@ -34,6 +34,19 @@ data class AwemeDto(
 )
 
 @Serializable
+internal data class VideoDetailResponse(
+    val status_code: Int? = null,
+    val status_msg: String? = null,
+    val aweme_detail: VideoDetailDto? = null,
+)
+
+@Serializable
+internal data class VideoDetailDto(
+    val aweme_id: String = "",
+    val video: JsonElement? = null,
+)
+
+@Serializable
 data class PlayProgressDto(
     val play_progress: Long = 0,
     val watch_times: Long = 0,
@@ -100,12 +113,18 @@ data class VideoDto(
     val duration: Long = 0,
     val width: Int = 0,
     val height: Int = 0,
+    val play_addr_h264: JsonElement? = null,
+    val play_addr_265: JsonElement? = null,
+    val play_addr_bytevc1: JsonElement? = null,
+    val bit_rate: JsonElement? = null,
 )
 
 @Serializable
 data class UrlListDto(
     val url_list: List<String> = emptyList(),
     val uri: String = "",
+    val width: JsonElement? = null,
+    val height: JsonElement? = null,
 )
 
 @Serializable

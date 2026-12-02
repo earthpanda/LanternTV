@@ -26,6 +26,7 @@ class ExistingDouyinContentGateway(private val container: AppContainer) : Douyin
     override suspend fun liveRooms() = api.loadLiveRooms()
     override suspend fun liveRoomsPage(offset: Long) = api.loadLiveRoomsPage(offset)
     override suspend fun resolveLive(room: LiveRoom) = api.resolveLiveRoom(room)
+    override suspend fun videoRenditions(videoId: String) = api.loadVideoRenditions(videoId)
     override suspend fun setFavorite(videoId: String, favorite: Boolean) = api.setFavorite(videoId, favorite)
     override suspend fun setWatchLater(videoId: String, add: Boolean) = api.setWatchLater(videoId, add)
     override suspend fun setFollow(authorUid: String, authorSecUid: String, follow: Boolean) = api.setFollow(authorUid, authorSecUid, follow)
