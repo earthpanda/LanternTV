@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">灯塔 TV</string>
+    <string name="search_hint">输入搜索关键词</string>
+    <string name="search_confirm">确定</string>
+    <string name="search_result_title">“%1$s”的搜索结果</string>
+    <string name="search_loading">正在搜索…</string>
+    <string name="search_loading_more">正在加载更多…</string>
+    <string name="search_no_results">没有找到相关视频</string>
+    <string name="search_error">搜索失败：%1$s</string>
+    <string name="search_phone_open">手机扫码输入</string>
+    <string name="search_phone_close">收起扫码</string>
+    <string name="search_phone_title">手机扫码快速搜索</string>
+    <string name="search_phone_help">手机与电视连接同一局域网，扫码输入关键词，结果会显示在电视上。</string>
+    <string name="search_phone_starting">正在生成二维码…</string>
+    <string name="search_phone_unavailable">暂时无法启动扫码搜索。连接局域网后，收起并重新打开扫码。</string>
 </resources>

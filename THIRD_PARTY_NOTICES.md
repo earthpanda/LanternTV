@@ -45,6 +45,7 @@ SOFTWARE.
 | AndroidX / Jetpack Compose | Apache-2.0 |
 | AndroidX Media3 | Apache-2.0 |
 | OkHttp | Apache-2.0 |
+| ZXing Core | Apache-2.0 |
 | Coil | Apache-2.0 |
 
 具体版权声明与许可证正文以各依赖上游发布物为准。公开发布 APK 前，应根据实际

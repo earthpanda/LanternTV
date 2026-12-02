@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -50,6 +51,10 @@ class LanternActivity : DesignPointsActivity() {
     private val accountAdapter = HomeRowAdapter(::playCard)
     private val navigationImagePause by lazy { NavigationImagePause(this) }
     private val listEntryAnchors = mutableMapOf<Section, View>()
+    private var lastSearchKeyword = ""
+    private val searchLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringExtra(SearchActivity.EXTRA_KEYWORD)?.let { lastSearchKeyword = it }
+    }
     private val activeGrid get() = if (!accountSelected && section == Section.LIVE) binding.liveList else binding.list
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::binding.isInitialized) {
@@ -102,6 +107,7 @@ class LanternActivity : DesignPointsActivity() {
         super.onCreate(savedInstanceState)
         homeViewModel.show(section)
         homeViewModel.prefetchLive()
+        lastSearchKeyword = savedInstanceState?.getString(SearchActivity.EXTRA_KEYWORD).orEmpty()
         binding = ActivityLanternBinding.inflate(layoutInflater)
         setContentView(binding.root)
         accountLoginPanel = AccountLoginPanel(
@@ -176,6 +182,10 @@ class LanternActivity : DesignPointsActivity() {
             }
         }
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(SearchActivity.EXTRA_KEYWORD, lastSearchKeyword)
+        super.onSaveInstanceState(outState)
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -220,7 +230,6 @@ class LanternActivity : DesignPointsActivity() {
         }
     }
     private var section = Section.RECOMMEND
-    private var keyword = ""
     private var accountUid = ""
     private enum class AccountState { CHECKING, SIGN_IN, PROFILE, RETRY }
     private var accountState = AccountState.CHECKING
@@ -272,17 +281,8 @@ class LanternActivity : DesignPointsActivity() {
         refreshAccount()
     }
     private fun showSearch() {
-        val input = android.widget.EditText(this).apply { setSingleLine(); hint = "搜索视频"; setText(keyword) }
-        android.app.AlertDialog.Builder(this).setTitle("搜索抖音").setView(input)
-            .setNegativeButton("取消", null).setPositiveButton("搜索") { _, _ ->
-                keyword = input.text.toString().trim()
-                if (keyword.isNotEmpty()) {
-                    homeViewModel.clearProfile()
-                    accountSelected = false
-                    section = Section.SEARCH
-                    load()
-                }
-            }.show()
+        searchLauncher.launch(Intent(this, SearchActivity::class.java)
+            .putExtra(SearchActivity.EXTRA_KEYWORD, lastSearchKeyword))
     }
     private fun refreshAccount() {
         if (homeViewModel.profile.value == HomeProfileState.Loading) return
@@ -363,7 +363,7 @@ class LanternActivity : DesignPointsActivity() {
         val grid = activeGrid
         val selectedAdapter = if (showAccountTabs) accountAdapter else if (section == Section.LIVE) liveAdapter else adapter
         if (grid.adapter !== selectedAdapter) grid.adapter = selectedAdapter
-        homeViewModel.show(section, keyword, accountUid)
+        homeViewModel.show(section, accountUid = accountUid)
         renderPage(homeViewModel.state.value)
     }
 
@@ -397,7 +397,6 @@ class LanternActivity : DesignPointsActivity() {
             showAccountTabs -> "已加载 ${page.cards.size} 条${if (page.hasMore) " · 还有更多" else ""}"
             page.noNewCards && !page.loading && section.continuesInPlayer -> "暂时没有新内容，可重试"
             section == Section.LIVE -> "直播"
-            section == Section.SEARCH -> "搜索：$keyword"
             else -> "推荐"
         }
         if (binding.status.text != status) binding.status.text = status

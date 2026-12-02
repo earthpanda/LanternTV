@@ -43,6 +43,7 @@ internal data class HomePageState(
     val error: String? = null,
     val loginExpired: Boolean = false,
     val noNewCards: Boolean = false,
+    val keyword: String = "",
 )
 
 internal sealed interface HomeProfileState {
@@ -69,7 +70,7 @@ internal class HomeViewModel(
         val keyword: String,
         var accountUid: String,
     ) {
-        var state = HomePageState(section)
+        var state = HomePageState(section, keyword = keyword)
         var remainingInitialPages = if (section.continuesInPlayer) INITIAL_FEED_PAGES else 1
         var recommendationPage = 1
         var cursor = 0L
@@ -325,7 +326,8 @@ internal class HomeViewModel(
         HomeSection.SEARCH -> {
             val response = api.search(page.keyword, page.cursor, page.searchId, page.searchBacktrace)
             check(!response.verificationRequired) { "搜索需要平台安全验证" }
-            Result(response.videos.mapNotNull(::cardForVideo), response.hasMore, response.cursor, response.searchId, response.backtrace)
+            val hasMore = response.hasMore && response.cursor > page.cursor
+            Result(response.videos.mapNotNull(::cardForVideo), hasMore, response.cursor, response.searchId, response.backtrace)
         }
         else -> {
             check(api.hasSession()) { "请先登录" }
