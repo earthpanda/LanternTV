@@ -52,6 +52,7 @@ class LanternActivity : DesignPointsActivity() {
     private val navigationImagePause by lazy { NavigationImagePause(this) }
     private val listEntryAnchors = mutableMapOf<Section, View>()
     private var lastSearchKeyword = ""
+    private val searchEnabled get() = resources.getBoolean(R.bool.lantern_search_enabled)
     private val searchLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringExtra(SearchActivity.EXTRA_KEYWORD)?.let { lastSearchKeyword = it }
     }
@@ -109,6 +110,7 @@ class LanternActivity : DesignPointsActivity() {
         homeViewModel.prefetchLive()
         lastSearchKeyword = savedInstanceState?.getString(SearchActivity.EXTRA_KEYWORD).orEmpty()
         binding = ActivityLanternBinding.inflate(layoutInflater)
+        binding.search.isVisible = searchEnabled
         setContentView(binding.root)
         accountLoginPanel = AccountLoginPanel(
             binding.accountLogin,
@@ -283,6 +285,7 @@ class LanternActivity : DesignPointsActivity() {
         refreshAccount()
     }
     private fun showSearch() {
+        if (!searchEnabled) return
         searchLauncher.launch(Intent(this, SearchActivity::class.java)
             .putExtra(SearchActivity.EXTRA_KEYWORD, lastSearchKeyword))
     }
