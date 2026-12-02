@@ -103,7 +103,10 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     }
     private val commitQueuedSeek = Runnable { submitQueuedSeek() }
     private var hideScheduled = false
-    private val hideControls = Runnable { hideScheduled = false; if (snapshot.phase == PlaybackPhase.PLAYING && binding.panel.visibility != View.VISIBLE) setControls(false) }
+    private val hideControls = Runnable {
+        hideScheduled = false
+        if (canAutoHideControls()) setControls(false)
+    }
     private var panel = ""
     private var panelReturnFocus: View? = null
     private var settingsPosition = 0
@@ -124,7 +127,6 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     private var speedApplied = false
 
     private fun controlActions(): List<View> = listOf(binding.actionNext, binding.actionComments, binding.actionAuthor, binding.actionDanmaku)
-    private fun controlsHaveFocus() = binding.playIndicator.hasFocus() || controlActions().any { it.hasFocus() }
     private var lastFocusedAction: View? = null
 
     private fun retirePlayer(target: AndroidPlayer): StopWait {
@@ -172,11 +174,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         binding.root.requestFocus()
         controlActions().forEach { view ->
             view.setOnFocusChangeListener { _, focused ->
-                if (focused) { lastFocusedAction = view; handler.removeCallbacks(hideControls); hideScheduled = false }
+                if (focused) lastFocusedAction = view
             }
-        }
-        binding.playIndicator.setOnFocusChangeListener { _, focused ->
-            if (focused) { handler.removeCallbacks(hideControls); hideScheduled = false }
         }
         configurePlaybackTouch()
         binding.playIndicator.setOnClickListener { togglePlayback() }
@@ -390,7 +389,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     }
                     renderPosition()
                     if (value.phase == PlaybackPhase.FAILED) setControls(true)
-                    else if (value.phase == PlaybackPhase.PLAYING && binding.bottomControls.visibility == View.VISIBLE && !controlsHaveFocus() && !hideScheduled && remoteSeek == null && queuedSeekTarget == null && pendingSeekTarget == null) { hideScheduled = true; handler.postDelayed(hideControls, 5000) }
+                    else scheduleControlsHide()
                     placePicture()
                     value.phase == PlaybackPhase.FAILED
                 }
@@ -474,6 +473,9 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         else player.loadNetwork(bridge.url, PlaybackOptions(), SHORT_VIDEO_BUFFER_TARGET_MS)
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+            scheduleControlsHide(restart = true)
+        }
         if (panel.isNotEmpty()) {
             if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SETTINGS) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) closePanel()
@@ -522,6 +524,12 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }
         return true
     }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (::binding.isInitialized && binding.bottomControls.isVisible) scheduleControlsHide(restart = true)
+        return super.dispatchTouchEvent(event)
+    }
+
     private fun handleSeekKey(event: KeyEvent) {
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
@@ -532,7 +540,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     binding.status.text = "当前视频暂不支持快进或快退"
                     return
                 }
-                handler.removeCallbacks(hideControls); hideScheduled = false
+                cancelControlsHide()
                 handler.removeCallbacks(commitQueuedSeek)
                 val origin = queuedSeekTarget ?: pendingSeekTarget ?: snapshot.positionMs
                 remoteSeek = RemoteSeek(event.keyCode, SystemClock.uptimeMillis(), origin, duration)
@@ -621,11 +629,26 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }
     }
     private fun setControls(visible: Boolean) {
-        if (!visible && controlsHaveFocus()) binding.root.requestFocus()
-        binding.bottomControls.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible && binding.bottomControls.hasFocus()) binding.root.requestFocus()
+        binding.bottomControls.isVisible = visible
+        scheduleControlsHide(restart = true)
+    }
+
+    private fun canAutoHideControls(): Boolean =
+        ::binding.isInitialized && playbackForeground && binding.bottomControls.isVisible && panel.isEmpty() &&
+            (snapshot.phase == PlaybackPhase.PLAYING || snapshot.phase == PlaybackPhase.PAUSED) &&
+            remoteSeek == null && queuedSeekTarget == null && pendingSeekTarget == null
+
+    private fun scheduleControlsHide(restart: Boolean = false) {
+        if (restart) cancelControlsHide()
+        if (hideScheduled || !canAutoHideControls()) return
+        hideScheduled = true
+        handler.postDelayed(hideControls, 5_000L)
+    }
+
+    private fun cancelControlsHide() {
         handler.removeCallbacks(hideControls)
         hideScheduled = false
-        if (visible && !controlsHaveFocus() && snapshot.phase == PlaybackPhase.PLAYING && remoteSeek == null && queuedSeekTarget == null && pendingSeekTarget == null) { hideScheduled = true; handler.postDelayed(hideControls, 5000) }
     }
     private fun configurePlaybackTouch() {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
@@ -756,8 +779,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         if (panel.isEmpty()) panelReturnFocus = currentFocus
         if (panel == "comments" && name != panel) clearCommentsPanel()
         panel = name
-        handler.removeCallbacks(hideControls)
-        hideScheduled = false
+        cancelControlsHide()
         binding.panel.isVisible = true
         binding.panelList.isVisible = true
     }
@@ -898,8 +920,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     override fun onPause() {
         super.onPause()
     }
-    override fun onStart() { super.onStart(); playbackForeground = true; updateKeepScreenOn() }
-    override fun onStop() { playbackForeground = false; warmupJob?.cancel(); warmupJob = null; warmup?.close(); warmup = null; updateKeepScreenOn(); saveProgress(); handler.removeCallbacks(hideControls); handler.removeCallbacks(commitQueuedSeek); cancelRemoteSeek(); queuedSeekTarget = null; player?.pause(); super.onStop() }
+    override fun onStart() { super.onStart(); playbackForeground = true; updateKeepScreenOn(); scheduleControlsHide() }
+    override fun onStop() { playbackForeground = false; warmupJob?.cancel(); warmupJob = null; warmup?.close(); warmup = null; updateKeepScreenOn(); saveProgress(); cancelControlsHide(); handler.removeCallbacks(commitQueuedSeek); cancelRemoteSeek(); queuedSeekTarget = null; player?.pause(); super.onStop() }
     override fun onDestroy() { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); warmupJob?.cancel(); warmup?.close(); warmup = null; job?.cancel(); player?.setSurface(null); player?.close(); player = null; proxy?.close(); proxy = null; handler.removeCallbacksAndMessages(null); super.onDestroy() }
 }
 
