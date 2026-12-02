@@ -9,6 +9,20 @@
             android:layout_height="match_parent" android:background="@drawable/lantern_video_card_placeholder"
             android:scaleType="centerCrop" android:contentDescription="@null" />
     </FrameLayout>
+    <TextView
+        android:id="@+id/no_video_stream"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="32pt"
+        android:layout_marginEnd="76pt"
+        android:background="@drawable/lantern_player_action_background"
+        android:paddingHorizontal="20pt"
+        android:paddingVertical="10pt"
+        android:text="@string/player_no_video_stream"
+        android:textColor="#FFFFFF"
+        android:textSize="22pt"
+        android:visibility="gone" />
     <LinearLayout android:id="@+id/bottom_controls" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:orientation="vertical" android:paddingStart="76pt" android:paddingEnd="76pt" android:paddingTop="105pt" android:paddingBottom="48pt" android:background="@drawable/lantern_player_bottom_scrim"
         android:clickable="true" android:focusable="false">
         <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="32pt" android:textStyle="bold" android:maxLines="2" />

@@ -17,7 +17,6 @@ import com.dongpiandi.douyintv.model.ShortVideo
 import com.dongpiandi.douyintv.model.UserProfile
 import com.dongpiandi.douyintv.model.VideoCollection
 import com.dongpiandi.douyintv.model.VideoPage
-import com.dongpiandi.douyintv.model.VideoRendition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -463,31 +462,6 @@ class DouyinApi(
             invalidateCsrfToken()
             throw ApiException("播放进度接口返回 $status")
         }
-    }
-
-    suspend fun loadVideoRenditions(awemeId: String): List<VideoRendition> = withContext(Dispatchers.IO) {
-        val detail = loadVideoDetail(awemeId, checkSession = sessionStore.hasSession())
-        detail?.video?.let { json.decodeFromJsonElement(VideoDto.serializer(), it).renditions(json, ::forceHttps) }.orEmpty()
-    }
-
-    private suspend fun loadVideoDetail(awemeId: String, checkSession: Boolean): VideoDetailDto? {
-        if (!VIDEO_ID.matches(awemeId)) return null
-        val cookies = cookieEntries()
-        val params = commonWebParams(cookies).add("aweme_id", awemeId)
-        val request = requestBuilder(
-            url = "$WEB_HOST/aweme/v1/web/aweme/detail/?${params.sign(signer)}",
-            referer = "$WEB_HOST/video/$awemeId",
-            cookies = cookies,
-        ).build()
-        val call = client.newCall(request)
-        call.timeout().timeout(6, TimeUnit.SECONDS)
-        val (response, body) = call.awaitFeedResponse()
-        validateTextResponse(response, body, checkSession = checkSession)
-        val detail = json.decodeFromString<VideoDetailResponse>(body)
-        if (checkSession && isSelfProfileSessionExpired(detail.status_code ?: -1, detail.status_msg)) {
-            throw DouyinSessionExpiredException()
-        }
-        return detail.aweme_detail?.takeIf { detail.status_code == 0 && it.aweme_id == awemeId }
     }
 
     suspend fun setFavorite(
@@ -1331,13 +1305,13 @@ class DouyinApi(
 
     private fun mapVideo(dto: AwemeDto): ShortVideo? {
         if (dto.aweme_id.isBlank()) return null
-        val playUrls = dto.video?.play_addr?.url_list.orEmpty()
+        val defaultUrls = dto.video?.play_addr?.url_list.orEmpty().sortedBy { url ->
+            if (forceHttps(url).startsWith("$WEB_HOST/aweme/v1/play/")) 0 else 1
+        }
+        val playUrls = (dto.video?.play_addr_h264?.url_list.orEmpty() + defaultUrls)
             .map(::forceHttps)
             .filter { it.startsWith("https://") }
             .distinct()
-            .sortedBy { url ->
-                if (url.startsWith("$WEB_HOST/aweme/v1/play/")) 0 else 1
-            }
         if (playUrls.isEmpty()) return null
         return ShortVideo(
             id = dto.aweme_id,
@@ -1355,7 +1329,6 @@ class DouyinApi(
             authorUid = dto.author?.uid.orEmpty().trim(),
             authorFollowStatus = dto.author?.follow_status ?: 0,
             remoteProgressMs = remotePlaybackProgressMs(dto),
-            renditions = dto.video?.renditions(json, ::forceHttps).orEmpty(),
         )
     }
 
@@ -1497,7 +1470,6 @@ class DouyinApi(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val WEB_HOST = "https://www.douyin.com"
-        private val VIDEO_ID = Regex("[0-9]{6,22}")
         private const val WRITE_HOST = "https://www-hj.douyin.com"
         private const val DOUYIN_WEB_COOKIE_URL = "https://www.douyin.com"
         private const val IES_HOST = "https://www.iesdouyin.com"

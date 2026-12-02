@@ -16,7 +16,6 @@ data class ShortVideo(
     val authorUid: String = "",
     val authorFollowStatus: Int = 0,
     val remoteProgressMs: Long = 0,
-    val renditions: List<VideoRendition> = emptyList(),
 ) {
     val aspectRatio: Float?
         get() = if (videoWidth > 0 && videoHeight > 0) {
@@ -24,15 +23,6 @@ data class ShortVideo(
         } else {
             null
         }
-}
-
-data class VideoRendition(
-    val width: Int,
-    val height: Int,
-    val hevc: Boolean,
-    val urls: List<String>,
-) {
-    val shortEdge: Int get() = minOf(width, height)
 }
 
 data class ShortComment(

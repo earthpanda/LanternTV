@@ -11,7 +11,6 @@ import com.dongpiandi.douyintv.model.SearchPage
 import com.dongpiandi.douyintv.model.ShortVideo
 import com.dongpiandi.douyintv.model.UserProfile
 import com.dongpiandi.douyintv.model.VideoPage
-import com.dongpiandi.douyintv.model.VideoRendition
 
 /** UI-facing data contract. Reads do not mutate account data; writes require an explicit call. */
 interface DouyinContentGateway {
@@ -35,7 +34,6 @@ interface DouyinContentGateway {
     suspend fun liveRoomsPage(offset: Long = 0): LiveRoomPage =
         if (offset == 0L) LiveRoomPage(liveRooms(), 0, false) else LiveRoomPage(emptyList(), offset, false)
     suspend fun resolveLive(room: LiveRoom): LivePlayback
-    suspend fun videoRenditions(videoId: String): List<VideoRendition> = emptyList()
     suspend fun setFavorite(videoId: String, favorite: Boolean)
     suspend fun setWatchLater(videoId: String, add: Boolean)
     suspend fun setFollow(authorUid: String, authorSecUid: String, follow: Boolean): Boolean
