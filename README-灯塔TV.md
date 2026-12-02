@@ -1,5 +1,7 @@
 # 灯塔 TV：Android TV 多内容源样机
 
+**灯塔 TV 是非抖音官方 App。**
+
 灯塔 TV 是独立 APK，用于验证读取平台内容并自行制作电视列表。首页、登录页及播放器页使用 Kotlin、XML、ViewBinding 和 RecyclerView；不使用 Jetpack Compose。最低 Android 8.0 / API 26。
 
 - 抖音：复用参考项目的数据与会话实现，获取游客推荐、封面、作者和播放信息；扫码登录使用平台网页，账号同步能力尚未完成验证。
