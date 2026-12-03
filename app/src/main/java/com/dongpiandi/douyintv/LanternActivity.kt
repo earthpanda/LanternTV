@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
@@ -47,6 +48,7 @@ class LanternActivity : DesignPointsActivity() {
     private var accountSelected = false
     private var openingRecommendations = false
     private var returningFromRecommendations = false
+    private var pendingShortcutPlayback: Section? = null
     private var pendingAccountWatchFocus: Section? = null
     private var nextAutoLoadMs = 0L
     private val adapter = HomeRowAdapter(::playCard)
@@ -139,7 +141,6 @@ class LanternActivity : DesignPointsActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        homeViewModel.show(section)
         homeViewModel.prefetchLive()
         lastSearchKeyword = savedInstanceState?.getString(SearchActivity.EXTRA_KEYWORD).orEmpty()
         binding = ActivityLanternBinding.inflate(layoutInflater)
@@ -224,12 +225,17 @@ class LanternActivity : DesignPointsActivity() {
                 if (focused) selectAccountSection(target)
             }
         }
-        binding.accountLogout.setOnClickListener { requireAccountLogin() }
+        binding.accountLogout.setOnClickListener {
+            pendingShortcutPlayback = null
+            requireAccountLogin()
+        }
         binding.douyin.requestFocus()
         binding.live.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.LIVE) }
         binding.douyin.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.RECOMMEND) }
         binding.mine.setOnFocusChangeListener { _, focused -> if (focused && !accountSelected) selectAccount() }
         load()
+        val restoredShortcut = savedInstanceState?.getString(HomeShortcut.ACTION_EXTRA)
+        handleNavigation(intent, restoredShortcut)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { homeViewModel.state.collect(::renderPage) }
@@ -239,11 +245,42 @@ class LanternActivity : DesignPointsActivity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(SearchActivity.EXTRA_KEYWORD, lastSearchKeyword)
+        val shortcut = HomeShortcut.entries.firstOrNull { it.section == pendingShortcutPlayback }
+        outState.putString(HomeShortcut.ACTION_EXTRA, shortcut?.actionId)
         super.onSaveInstanceState(outState)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleNavigation(intent)
+    }
+
+    private fun handleNavigation(intent: Intent, restoredShortcut: String? = null) {
+        val actionId = restoredShortcut ?: intent.takeIf { it.action == Intent.ACTION_VIEW }
+            ?.getStringExtra(HomeShortcut.ACTION_EXTRA)
+        intent.removeExtra(HomeShortcut.ACTION_EXTRA)
+        when (val target = HomeShortcut.entries.firstOrNull { it.actionId == actionId }?.section) {
+            Section.RECOMMEND, Section.LIVE -> {
+                selectFeed(target)
+                tabForSection(target).requestFocus()
+                pendingShortcutPlayback = target
+                renderPage(homeViewModel.state.value)
+                return
+            }
+            Section.HISTORY -> {
+                accountSection = Section.HISTORY
+                pendingShortcutPlayback = Section.HISTORY
+                if (accountSelected) {
+                    homeViewModel.clearProfile()
+                    refreshAccount()
+                } else {
+                    selectAccount()
+                }
+                binding.mine.requestFocus()
+                return
+            }
+            else -> Unit
+        }
         when (intent.getStringExtra("open_tab")) {
             "live" -> { selectFeed(Section.LIVE); binding.live.requestFocus() }
             "search" -> showSearch()
@@ -320,6 +357,7 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun selectFeed(target: Section) {
+        pendingShortcutPlayback = null
         homeViewModel.clearProfile()
         val changed = section != target || accountSelected
         accountSelected = false
@@ -333,6 +371,7 @@ class LanternActivity : DesignPointsActivity() {
 
     private fun selectAccount() {
         if (accountSelected) return
+        if (pendingShortcutPlayback != Section.HISTORY) pendingShortcutPlayback = null
         homeViewModel.clearProfile()
         homeViewModel.pauseList()
         accountSelected = true
@@ -344,6 +383,7 @@ class LanternActivity : DesignPointsActivity() {
 
     private fun selectAccountSection(target: Section) {
         if (!showAccountTabs || target !in accountSections || section == target) return
+        pendingShortcutPlayback = null
         section = target
         load()
         binding.list.setSelectedPosition(0)
@@ -351,6 +391,7 @@ class LanternActivity : DesignPointsActivity() {
 
     private fun showSearch() {
         if (!searchEnabled) return
+        pendingShortcutPlayback = null
         searchLauncher.launch(Intent(this, SearchActivity::class.java)
             .putExtra(SearchActivity.EXTRA_KEYWORD, lastSearchKeyword))
     }
@@ -389,6 +430,10 @@ class LanternActivity : DesignPointsActivity() {
                 binding.history.isVisible = Section.HISTORY in accountSections
                 accountUid = profile.secUid
                 accountState = AccountState.PROFILE
+                if (pendingShortcutPlayback == Section.HISTORY && Section.HISTORY !in accountSections) {
+                    pendingShortcutPlayback = null
+                    Toast.makeText(this, R.string.home_shortcut_history_unavailable, Toast.LENGTH_SHORT).show()
+                }
                 val selectedSection = accountSection.takeIf { it in accountSections }
                     ?: Section.accountSections.firstOrNull { it in accountSections }
                 if (selectedSection != null) {
@@ -473,6 +518,21 @@ class LanternActivity : DesignPointsActivity() {
         if (page.loginExpired && accountSelected) {
             requireAccountLogin()
             return
+        }
+        if (pendingShortcutPlayback == page.section) {
+            if (page.cards.isNotEmpty()) {
+                pendingShortcutPlayback = null
+                openPlayer(page, 0)
+            } else if (!page.loading) {
+                pendingShortcutPlayback = null
+                val message = when {
+                    page.section == Section.RECOMMEND -> R.string.account_recommendations_unavailable
+                    page.section == Section.LIVE -> R.string.home_shortcut_live_unavailable
+                    page.error != null -> R.string.home_shortcut_history_unavailable
+                    else -> R.string.home_shortcut_history_empty
+                }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
         }
         when {
             showAccountTabs -> accountAdapter.submit(page.cards)

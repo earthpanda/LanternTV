@@ -148,7 +148,6 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         PlaybackQueue.homeFeed = null
         binding = ActivityTvPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.videoCoverImage.clipToOutline = true
         playbackPreferences = PlaybackPreferences(this)
         danmakuEnabled = playbackPreferences.danmakuEnabled
         applyDanmakuAppearance()
