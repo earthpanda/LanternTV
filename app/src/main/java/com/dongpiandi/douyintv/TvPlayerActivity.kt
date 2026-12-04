@@ -5,10 +5,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.content.Intent
+import android.graphics.SurfaceTexture
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.LayoutInflater
-import android.view.SurfaceHolder
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
@@ -16,6 +18,7 @@ import android.view.WindowManager
 import android.view.Gravity
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.StringRes
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
@@ -34,6 +37,7 @@ import com.ai.playback.CommandResult
 import com.ai.playback.PlaybackOptions
 import com.ai.playback.PlaybackPhase
 import com.ai.playback.PlaybackErrorCode
+import com.ai.playback.PlaybackFailure
 import com.ai.playback.PlaybackSnapshot
 import com.ai.playback.SeekMode
 import com.dongpiandi.douyintv.databinding.ActivityTvPlayerBinding
@@ -46,18 +50,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.first
 import com.dongpiandi.douyintv.model.DanmakuMessage
 import com.dongpiandi.douyintv.model.ShortComment
 import com.dongpiandi.douyintv.data.PlaybackPreferences
 
-class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
+private const val LIVE_STALL_TIMEOUT_MS = 25_000L
+private const val LIVE_BUFFER_NOTICE_MS = 2_000L
+
+class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListener {
     private lateinit var binding: ActivityTvPlayerBinding
     private var player: AndroidPlayer? = null
     private var proxy: MediaProxy? = null
     private var job: Job? = null
-    private var surface: android.view.Surface? = null
+    private var surface: Surface? = null
     private var snapshot = PlaybackSnapshot()
+    private var lastLiveFrameAtMs = 0L
     private var items = emptyList<CardItem>()
     private var itemIndex = 0
     private val playbackData by lazy {
@@ -147,13 +158,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         PlaybackQueue.items = emptyList()
         PlaybackQueue.homeFeed = null
         binding = ActivityTvPlayerBinding.inflate(layoutInflater)
+        binding.video.surfaceTextureListener = this
         setContentView(binding.root)
         playbackPreferences = PlaybackPreferences(this)
         danmakuEnabled = playbackPreferences.danmakuEnabled
         applyDanmakuAppearance()
         (application as DouyinTvApplication).container.webTransport.attachHost(binding.root)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        binding.video.holder.addCallback(this)
         binding.videoFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePicture() }
         binding.panelList.setNumColumns(1)
         binding.panelList.addOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
@@ -264,7 +275,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         queuedSeekTarget = null
         pendingSeekTarget = null
         binding.videoCover.visibility = View.VISIBLE
-        binding.noVideoStream.isVisible = false
+        lastLiveFrameAtMs = 0L
+        showPlaybackNotice(if (item.live) R.string.player_loading else null)
         CardImageLoader.loadCover(binding.videoCoverImage, item.cover)
         binding.title.text = item.title.ifBlank { "视频" }
         binding.eyebrow.text = item.video?.let { "@${item.author}   赞 ${it.likeCount} · 评论 ${it.commentCount}   ${formatVideoDuration(it.durationMs)}" } ?: "直播 · ${item.author}"
@@ -279,7 +291,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             try {
                 if (previousStop != null && kotlinx.coroutines.withTimeoutOrNull(4_000) { previousStop.completion.await() } != true) {
                     binding.status.text = "播放器仍在释放，请稍后重试"
-                    setControls(true)
+                    if (item.live) showPlaybackNotice(R.string.player_live_unavailable) else setControls(true)
                     return@launch
                 }
                 if (stopWait === previousStop) stopWait = null
@@ -319,7 +331,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 val rejection = (result as? CommandResult.Rejected)?.failure
                 if (rejection != null && !searchingForPicture) {
                     binding.status.text = "无法打开视频：${rejection.code}"
-                    setControls(true)
+                    if (item.live) finishFailedLive(generation) else setControls(true)
                     return@launch
                 }
                 if (!item.live && !warmupScheduled) {
@@ -330,21 +342,25 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 var attemptPlayed = false
                 var audioStartedAt: Long? = null
                 var missingVideo = false
-                val failure = if (rejection != null) created.state.value else created.state.first { value ->
+                if (item.live) {
+                    lastLiveFrameAtMs = 0L
+                    snapshot = created.state.value
+                }
+                fun showState(value: PlaybackSnapshot): Boolean {
                     snapshot = value
                     val media = value.mediaInfo
                     val hasPicture = item.video == null || (media?.videoStreamCount ?: 0) > 0
                     val audioOnly = !hasPicture && (media?.audioStreamCount ?: 0) > 0
                     if (audioOnly && value.phase == PlaybackPhase.ENDED) {
                         missingVideo = true
-                        return@first true
+                        return true
                     }
                     if (audioOnly && value.phase == PlaybackPhase.PLAYING) {
                         val now = SystemClock.elapsedRealtime()
                         val started = audioStartedAt ?: now.also { audioStartedAt = it }
                         if (now - started >= 750L) {
                             missingVideo = true
-                            return@first true
+                            return true
                         }
                     }
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING && (restored || restoreMs <= 1000)) {
@@ -356,10 +372,10 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING && !attemptPlayed) {
                         attemptPlayed = true
                         searchingForPicture = false
-                        binding.noVideoStream.isVisible = false
+                        if (!item.live) showPlaybackNotice(null)
                         if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
                     }
-                    if (hasPicture && value.phase == PlaybackPhase.PLAYING && binding.videoCover.visibility == View.VISIBLE) {
+                    if (!item.live && hasPicture && value.phase == PlaybackPhase.PLAYING && binding.videoCover.visibility == View.VISIBLE) {
                         binding.videoCover.visibility = View.GONE
                         android.util.Log.i("LanternPlayback", "playing elapsedMs=${SystemClock.elapsedRealtime() - startedAt} warmed=$wasWarmed standby=${created === preparedPlayer}")
                     }
@@ -376,7 +392,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     binding.playIndicator.contentDescription = getString(if (playing) R.string.player_pause else R.string.player_play)
                     if (value.phase == PlaybackPhase.ENDED && !handledEnd && !item.live) {
                         handledEnd = true
-                        if (playbackPreferences.autoNext) { changeVideo(1); return@first false }
+                        if (playbackPreferences.autoNext) { changeVideo(1); return false }
                         setControls(true)
                     }
                     updateKeepScreenOn()
@@ -412,15 +428,21 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                         else -> "正在加载"
                     }
                     renderPosition()
-                    if (value.phase == PlaybackPhase.FAILED && !searchingForPicture) setControls(true)
+                    if (item.live && value.phase == PlaybackPhase.PAUSED) showPlaybackNotice(null)
+                    if (value.phase == PlaybackPhase.FAILED && !item.live && !searchingForPicture) setControls(true)
                     else scheduleControlsHide()
                     placePicture()
-                    value.phase == PlaybackPhase.FAILED
+                    return value.phase == PlaybackPhase.FAILED || (item.live && value.phase == PlaybackPhase.ENDED)
+                }
+                val failure = when {
+                    rejection != null -> created.state.value
+                    item.live -> awaitLiveFailure(created, ::showState)
+                    else -> created.state.first(::showState)
                 }
                 val code = rejection?.code ?: failure.failure?.code
                 if (missingVideo) {
                     searchingForPicture = true
-                    binding.noVideoStream.isVisible = true
+                    showPlaybackNotice(R.string.player_no_video_stream)
                     setControls(false)
                     created.pause()
                 }
@@ -435,7 +457,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     val release = retirePlayer(created)
                     if (kotlinx.coroutines.withTimeoutOrNull(4_000) { release.completion.await() } != true) {
                         binding.status.text = "播放器仍在释放，请稍后重试"
-                        if (!searchingForPicture) setControls(true)
+                        if (item.live) finishFailedLive(generation) else if (!searchingForPicture) setControls(true)
                         break
                     }
                     if (stopWait === release) stopWait = null
@@ -448,6 +470,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     binding.videoCover.visibility = View.VISIBLE
                     binding.status.text = "正在重新加载"
                     setControls(false)
+                    if (item.live) showPlaybackNotice(R.string.player_loading)
                     continue
                 }
                 if (searchingForPicture && retries >= urls.lastIndex) {
@@ -457,14 +480,21 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     changeVideo(1, showEndControls = false)
                     break
                 }
-                if (!searchingForPicture && (code != PlaybackErrorCode.SOURCE_IO || retries >= 2)) break
+                if (!searchingForPicture && (code != PlaybackErrorCode.SOURCE_IO || retries >= 2)) {
+                    if (item.live) finishFailedLive(generation)
+                    break
+                }
                 retries++
                 speedApplied = false
+                if (item.live) {
+                    setControls(false)
+                    showPlaybackNotice(R.string.player_loading)
+                }
                 proxy?.close(); proxy = null
                 val release = retirePlayer(created)
                 if (kotlinx.coroutines.withTimeoutOrNull(4_000) { release.completion.await() } != true) {
                     binding.status.text = "播放器仍在释放，请稍后重试"
-                    if (!searchingForPicture) setControls(true)
+                    if (item.live) finishFailedLive(generation) else if (!searchingForPicture) setControls(true)
                     break
                 }
                 if (stopWait === release) stopWait = null
@@ -474,7 +504,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     binding.status.text = "正在切换播放地址"
                 } else {
                     binding.status.text = "连接中断，正在重试（$retries/2）"
-                    setControls(true)
+                    if (!item.live) setControls(true)
                     if (item.live || attemptPlayed || retries >= urls.size) delay(retries * 1000L)
                 }
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
@@ -482,11 +512,66 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 binding.status.text = e.message ?: "播放失败"
-                if (!searchingForPicture) setControls(true)
+                if (item.live) {
+                    android.util.Log.w("LanternPlayback", "live load failed type=${e.javaClass.simpleName}")
+                    finishFailedLive(generation)
+                } else if (!searchingForPicture) setControls(true)
             }
             finally { if (proxy !== preparedBridge) preparedBridge?.close() }
         }
         if (items.size - itemIndex <= VIDEO_GRID_COLUMNS * 2) homeFeed?.requestMore(itemIndex)
+    }
+
+    private fun showPlaybackNotice(@StringRes message: Int?) {
+        val notice = binding.playbackNotice
+        if (message != null) notice.setText(message)
+        notice.isVisible = message != null
+    }
+
+    private suspend fun awaitLiveFailure(target: AndroidPlayer, showState: (PlaybackSnapshot) -> Boolean): PlaybackSnapshot =
+        coroutineScope {
+            val terminal = async { target.state.first(showState) }
+            var lastProgress = SystemClock.elapsedRealtime()
+            try {
+                var failure: PlaybackSnapshot? = null
+                while (failure == null) {
+                    withTimeoutOrNull(1_000L) { terminal.await() }?.let { return@coroutineScope it }
+                    val now = SystemClock.elapsedRealtime()
+                    if (!playbackForeground || surface == null || snapshot.phase == PlaybackPhase.PAUSED) {
+                        lastProgress = now
+                        continue
+                    }
+                    lastProgress = maxOf(lastProgress, lastLiveFrameAtMs)
+                    if (now - lastProgress >= LIVE_BUFFER_NOTICE_MS && !binding.playbackNotice.isVisible) {
+                        showPlaybackNotice(R.string.player_loading)
+                    }
+                    if (now - lastProgress >= LIVE_STALL_TIMEOUT_MS) {
+                        failure = snapshot.copy(phase = PlaybackPhase.FAILED, failure = PlaybackFailure(
+                            PlaybackErrorCode.SOURCE_IO, "Live video stopped delivering frames",
+                        ))
+                        snapshot = failure
+                    }
+                }
+                failure
+            } finally {
+                terminal.cancel()
+            }
+        }
+
+    private suspend fun finishFailedLive(generation: Long) {
+        yield()
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+        if (generation != playbackGeneration || isFinishing) return
+        snapshot = snapshot.copy(phase = PlaybackPhase.FAILED)
+        updateKeepScreenOn()
+        player?.let(::retirePlayer)
+        proxy?.close()
+        proxy = null
+        setControls(false)
+        showPlaybackNotice(R.string.player_loading)
+        android.util.Log.w("LanternPlayback", "live playback exhausted; advancing from index=$itemIndex")
+        changeVideo(1, showEndControls = false)
+        if (generation == playbackGeneration && pendingAdvanceId == null) showPlaybackNotice(R.string.player_live_unavailable)
     }
 
     private fun scheduleNextWarmup(generation: Long) {
@@ -665,10 +750,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
 
     private fun finishPendingAdvance(page: HomePageState) {
         if (pendingAdvanceId == null) return
+        val failedLive = activeItem?.live == true && snapshot.phase == PlaybackPhase.FAILED
+        if (failedLive && !playbackForeground) return
         if (items.getOrNull(itemIndex)?.id == pendingAdvanceId && itemIndex + 1 < items.size) {
-            changeVideo(1)
+            changeVideo(1, showEndControls = !failedLive)
         } else if (!page.loading) {
             pendingAdvanceId = null
+            if (failedLive) showPlaybackNotice(R.string.player_live_unavailable)
             binding.status.text = when {
                 page.error != null -> "内容加载失败，请重试"
                 !page.hasMore -> "已经是最后一个视频"
@@ -958,9 +1046,33 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         val old = binding.video.layoutParams as FrameLayout.LayoutParams
         if (old.width != width || old.height != height) { old.width = width; old.height = height; binding.video.layoutParams = old }
     }
-    override fun surfaceCreated(holder: SurfaceHolder) { surface = holder.surface; player?.setSurface(holder.surface) }
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-    override fun surfaceDestroyed(holder: SurfaceHolder) { surface = null; player?.setSurface(null) }
+    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        val output = Surface(texture)
+        surface = output
+        player?.setSurface(output)
+    }
+
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+        if (activeItem?.live != true || snapshot.phase != PlaybackPhase.PLAYING) return
+        lastLiveFrameAtMs = SystemClock.elapsedRealtime()
+        if (binding.playbackNotice.isVisible) showPlaybackNotice(null)
+        if (binding.videoCover.isVisible) binding.videoCover.isVisible = false
+    }
+
+    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        releaseVideoSurface()
+        return true
+    }
+
+    private fun releaseVideoSurface() {
+        val output = surface ?: return
+        surface = null
+        player?.setSurface(null)
+        output.release()
+    }
+
     private fun updateKeepScreenOn() {
         val keep = playbackForeground && snapshot.phase in setOf(PlaybackPhase.PREPARING, PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)
         if (keep) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -969,9 +1081,29 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     override fun onPause() {
         super.onPause()
     }
-    override fun onStart() { super.onStart(); playbackForeground = true; updateKeepScreenOn(); scheduleControlsHide() }
+    override fun onStart() {
+        super.onStart()
+        playbackForeground = true
+        updateKeepScreenOn()
+        scheduleControlsHide()
+        homeFeed?.state?.value?.let(::finishPendingAdvance)
+    }
     override fun onStop() { playbackForeground = false; warmupJob?.cancel(); warmupJob = null; warmup?.close(); warmup = null; updateKeepScreenOn(); saveProgress(); cancelControlsHide(); handler.removeCallbacks(commitQueuedSeek); cancelRemoteSeek(); queuedSeekTarget = null; player?.pause(); super.onStop() }
-    override fun onDestroy() { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); warmupJob?.cancel(); warmup?.close(); warmup = null; job?.cancel(); player?.setSurface(null); player?.close(); player = null; proxy?.close(); proxy = null; handler.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        warmupJob?.cancel()
+        warmup?.close()
+        warmup = null
+        job?.cancel()
+        if (::binding.isInitialized) binding.video.surfaceTextureListener = null
+        releaseVideoSurface()
+        player?.close()
+        player = null
+        proxy?.close()
+        proxy = null
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
 }
 
 private class CommentAdapter : ListAdapter<ShortComment, CommentAdapter.Holder>(object : DiffUtil.ItemCallback<ShortComment>() {

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:focusableInTouchMode="true">
     <FrameLayout android:id="@+id/video_frame" android:layout_width="match_parent" android:layout_height="match_parent">
-        <SurfaceView android:id="@+id/video" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="center" />
+        <TextureView android:id="@+id/video" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="center" />
     </FrameLayout>
     <FrameLayout android:id="@+id/video_cover" android:layout_width="match_parent"
         android:layout_height="match_parent" android:background="@color/black">
@@ -10,7 +10,7 @@
             android:scaleType="fitCenter" android:contentDescription="@null" />
     </FrameLayout>
     <TextView
-        android:id="@+id/no_video_stream"
+        android:id="@+id/playback_notice"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
@@ -19,7 +19,6 @@
         android:background="@drawable/lantern_player_action_background"
         android:paddingHorizontal="20pt"
         android:paddingVertical="10pt"
-        android:text="@string/player_no_video_stream"
         android:textColor="#FFFFFF"
         android:textSize="22pt"
         android:visibility="gone" />

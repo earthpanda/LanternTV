@@ -1,6 +1,6 @@
 # 灯塔 TV
 
-**灯塔 TV 是非抖音官方 App。**
+**灯塔 TV 仅供技术交流与学习使用，是非抖音官方 App。** 详见 [免责声明](DISCLAIMER.md)。
 
 Android TV 抖音内容浏览与播放样机，使用 Kotlin、XML、ViewBinding 和 Leanback。项目仍在开发中。
 

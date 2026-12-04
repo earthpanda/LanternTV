@@ -12,6 +12,8 @@
     <string name="player_settings">播放设置</string>
     <string name="player_settings_hint">按 MENU 打开播放设置</string>
     <string name="player_no_video_stream">没有视频流</string>
+    <string name="player_loading">加载中</string>
+    <string name="player_live_unavailable">暂无可播放的直播</string>
     <string name="player_comments">评论</string>
     <string name="player_comments_count">评论 %1$d</string>
     <string name="player_comments_loading">正在加载评论</string>
