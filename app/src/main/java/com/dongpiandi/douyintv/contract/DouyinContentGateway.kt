@@ -36,6 +36,7 @@ interface DouyinContentGateway {
     suspend fun liveRoomsPage(offset: Long = 0): LiveRoomPage =
         if (offset == 0L) LiveRoomPage(liveRooms(), 0, false) else LiveRoomPage(emptyList(), offset, false)
     suspend fun resolveLive(room: LiveRoom): LivePlayback
+    suspend fun resolveLiveAfterFailure(room: LiveRoom): LivePlayback = resolveLive(room)
     suspend fun setFavorite(videoId: String, favorite: Boolean)
     suspend fun setWatchLater(videoId: String, add: Boolean)
     suspend fun setFollow(authorUid: String, authorSecUid: String, follow: Boolean): Boolean

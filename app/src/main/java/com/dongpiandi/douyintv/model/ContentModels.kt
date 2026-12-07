@@ -109,6 +109,7 @@ data class LivePlayback(
     val streamUrl: String,
     val title: String,
     val ownerName: String,
+    val sourceId: String = "edwinpzy",
 )
 
 data class LiveRoomPage(

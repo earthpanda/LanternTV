@@ -304,11 +304,19 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                 val urls = if (item.live) candidates else nextCandidate?.urls ?: mediaRoutes.order(candidates, cookie)
                 android.util.Log.i("LanternPlayback", "source candidates=${urls.size}")
                 var retries = 0
+                var lastLiveSource = ""
                 var outputFallback = false
                 var lastPosition = restoreMs
                 while (true) {
-                val mediaUrl = item.liveRoom?.let {
-                    playbackData.resolveLive(it).streamUrl
+                val mediaUrl = item.liveRoom?.let { room ->
+                    val resolved = if (retries > 0 && lastLiveSource == "edwinpzy") {
+                        playbackData.resolveLiveAfterFailure(room)
+                    } else {
+                        playbackData.resolveLive(room)
+                    }
+                    lastLiveSource = resolved.sourceId
+                    android.util.Log.i("LanternPlayback", "live source=${resolved.sourceId} attempt=$retries")
+                    resolved.streamUrl
                 } ?: urls.takeIf { it.isNotEmpty() }?.let { it[retries % it.size] } ?: item.url
                 val bridge = if (retries == 0 && !outputFallback && item.liveRoom == null && preparedBridge != null) preparedBridge else MediaProxy(mediaUrl, Source.DOUYIN, cookie)
                 proxy = bridge
@@ -329,7 +337,8 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                     result = loadSource(created, bridge, item.live)
                 }
                 val rejection = (result as? CommandResult.Rejected)?.failure
-                if (rejection != null && !searchingForPicture) {
+                if (rejection != null && !searchingForPicture &&
+                    (!item.live || rejection.code != PlaybackErrorCode.SOURCE_IO)) {
                     binding.status.text = "无法打开视频：${rejection.code}"
                     if (item.live) finishFailedLive(generation) else setControls(true)
                     return@launch

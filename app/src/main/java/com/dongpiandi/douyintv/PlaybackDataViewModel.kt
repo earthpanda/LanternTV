@@ -40,6 +40,7 @@ internal class PlaybackDataViewModel(
         maxOf(api.localProgress(video.id)?.positionMs ?: 0L, video.remoteProgressMs)
 
     suspend fun resolveLive(room: LiveRoom) = api.resolveLive(room)
+    suspend fun resolveLiveAfterFailure(room: LiveRoom) = api.resolveLiveAfterFailure(room)
 
     fun openComments(videoId: String) {
         closeComments()

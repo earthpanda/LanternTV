@@ -110,6 +110,26 @@ class DouyinApi(
         response.aweme_list.mapNotNull(::mapVideo)
     }
 
+    /** Guest fallback feed; all results use the same normalized video model. */
+    internal suspend fun loadTabShortVideos(page: Int): List<ShortVideo> =
+        loadFeed("recommend_tab", page, buildRequest = { cookies ->
+            val params = commonWebParams(cookies)
+                .add("count", 20)
+                .add("refresh_index", page.coerceAtLeast(1))
+                .add("tag_id", "")
+                .add("channel_id", 0)
+                .add("cursor", (page.coerceAtLeast(1) - 1) * 20)
+            requestBuilder(
+                url = "$WEB_HOST/aweme/v1/web/tab/feed/?${params.sign(signer)}",
+                referer = "$WEB_HOST/",
+                cookies = cookies,
+            ).get().build()
+        }) { body ->
+            val response = json.decodeFromString<ChannelFeedResponse>(body)
+            if (response.status_code != 0) throw ApiException(response.status_msg ?: "推荐接口返回 ${response.status_code}")
+            response.aweme_list.mapNotNull(::mapVideo)
+        }
+
     suspend fun loadComments(
         awemeId: String,
         cursor: Long = 0,
@@ -1203,6 +1223,17 @@ class DouyinApi(
             title = resolved.title.ifBlank { room.title },
             ownerName = resolved.owner?.nickname.orEmpty().ifBlank { room.ownerName },
         )
+    }
+
+    internal suspend fun resolveLivePage(room: LiveRoom): LivePlayback {
+        require(room.webRid.isNotBlank() && room.webRid.all(Char::isDigit))
+        return loadFeed("live_room_page", room.webRid.toLongOrNull() ?: 0L, buildRequest = {
+            Request.Builder().url("$LIVE_HOST/${room.webRid}")
+                .header("User-Agent", USER_AGENT).get().build()
+        }) { body ->
+            val url = livePageStream(body, room.id) ?: throw ApiException("直播网页未返回匹配房间的播放地址")
+            LivePlayback(room.id, url, room.title, room.ownerName, sourceId = "live_page")
+        }
     }
 
     suspend fun refreshTtwid(): String? {

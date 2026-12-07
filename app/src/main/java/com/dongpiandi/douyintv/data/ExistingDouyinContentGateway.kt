@@ -3,14 +3,24 @@ package com.dongpiandi.douyintv.data
 import com.dongpiandi.douyintv.AppContainer
 import com.dongpiandi.douyintv.contract.DouyinContentGateway
 import com.dongpiandi.douyintv.model.LiveRoom
+import com.dongpiandi.douyintv.model.ShortVideo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Temporary adapter over the reference data layer; the data implementation can replace it. */
-class ExistingDouyinContentGateway(private val container: AppContainer) : DouyinContentGateway {
+class ExistingDouyinContentGateway(
+    private val container: AppContainer,
+    private val primaryRecommendations: suspend (Int) -> List<ShortVideo> = { container.api.loadShortVideos(it) },
+) : DouyinContentGateway {
     private val api get() = container.api
     override fun hasSession() = container.sessionStore.hasSession()
-    override suspend fun recommendations(page: Int) = api.loadShortVideos(page)
+    override suspend fun recommendations(page: Int) = if (hasSession()) {
+        primaryRecommendations(page)
+    } else {
+        firstUsableSource(
+            listOf({ primaryRecommendations(page) }, { api.loadTabShortVideos(page) }),
+        ) { it.isNotEmpty() || page > 1 }
+    }
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String) = api.searchVideos(keyword, cursor, searchId, backtrace)
     override suspend fun selfProfile() = api.loadSelfProfile()
     override suspend fun authorProfile(authorSecUid: String) = api.loadAuthorProfile(authorSecUid)
@@ -26,7 +36,10 @@ class ExistingDouyinContentGateway(private val container: AppContainer) : Douyin
     override suspend fun danmaku(videoId: String, durationMs: Long) = api.loadDanmaku(videoId, durationMs)
     override suspend fun liveRooms() = api.loadLiveRooms()
     override suspend fun liveRoomsPage(offset: Long) = api.loadLiveRoomsPage(offset)
-    override suspend fun resolveLive(room: LiveRoom) = api.resolveLiveRoom(room)
+    override suspend fun resolveLive(room: LiveRoom) = firstUsableSource(
+        listOf({ api.resolveLiveRoom(room) }, { api.resolveLivePage(room) }),
+    ) { it.streamUrl.isNotBlank() }
+    override suspend fun resolveLiveAfterFailure(room: LiveRoom) = api.resolveLivePage(room)
     override suspend fun setFavorite(videoId: String, favorite: Boolean) = api.setFavorite(videoId, favorite)
     override suspend fun setWatchLater(videoId: String, add: Boolean) = api.setWatchLater(videoId, add)
     override suspend fun setFollow(authorUid: String, authorSecUid: String, follow: Boolean) = api.setFollow(authorUid, authorSecUid, follow)
