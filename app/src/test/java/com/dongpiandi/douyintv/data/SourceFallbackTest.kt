@@ -2,12 +2,25 @@ package com.dongpiandi.douyintv.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import com.dongpiandi.douyintv.model.LivePlayback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Test
 
 class SourceFallbackTest {
+    @Test fun liveFallbackSkipsFailedSourcesAndRejectsAnotherRoom() = runTest {
+        val calls = mutableListOf<String>()
+        fun playback(room: String, source: String) = LivePlayback(room, "https://example.test/live", "", "", source)
+        val candidates = listOf<Pair<String, suspend () -> LivePlayback>>(
+            "first" to { calls += "first"; playback("room", "first") },
+            "second" to { calls += "second"; playback("other", "second") },
+            "third" to { calls += "third"; playback("room", "third") },
+        )
+        val result = firstLiveSource("room", setOf("first"), candidates)
+        assertEquals("third", result.sourceId)
+        assertEquals(listOf("second", "third"), calls)
+    }
     @Test fun successfulPrimaryNeverCallsBackup() = runTest {
         var backupCalled = false
         val result = firstUsableSource(listOf<suspend () -> List<Int>>(

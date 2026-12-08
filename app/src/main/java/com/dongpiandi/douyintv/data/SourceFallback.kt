@@ -1,6 +1,8 @@
 package com.dongpiandi.douyintv.data
 
 import kotlinx.coroutines.CancellationException
+import com.dongpiandi.douyintv.model.LivePlayback
+import com.dongpiandi.douyintv.network.ApiException
 
 /** Try candidates in the order supplied, retaining the first error if none succeeds. */
 internal suspend fun <T> firstUsableSource(
@@ -24,4 +26,20 @@ internal suspend fun <T> firstUsableSource(
     firstFailure?.let { throw it }
     @Suppress("UNCHECKED_CAST")
     return lastEmpty as T
+}
+
+internal suspend fun firstLiveSource(
+    roomId: String,
+    failedSources: Set<String>,
+    sources: List<Pair<String, suspend () -> LivePlayback>>,
+): LivePlayback {
+    val candidates = sources.filterNot { it.first in failedSources }.map { (_, resolve) ->
+        suspend {
+            resolve().also {
+                if (it.roomId != roomId || it.streamUrl.isBlank()) throw ApiException("直播地址不可用")
+            }
+        }
+    }
+    if (candidates.isEmpty()) throw ApiException("直播地址均不可用")
+    return firstUsableSource(candidates) { true }
 }

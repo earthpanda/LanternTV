@@ -71,6 +71,10 @@ class DouyinApi(
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false)
         .build()
+    private val mobileRecommendationFeed = MobileRecommendationFeed(client)
+
+    internal suspend fun loadMobileShortVideos(page: Int): List<ShortVideo> = mobileRecommendationFeed.load(page)
+    internal suspend fun resolveMobileVideo(videoId: String): List<String> = mobileRecommendationFeed.resolveVideo(videoId)
     private val ttwidMutex = Mutex()
     private val selfUidMutex = Mutex()
     private val csrfMutex = Mutex()
@@ -1215,6 +1219,7 @@ class DouyinApi(
         }
         val resolved = response.data?.data?.firstOrNull()
             ?: throw ApiException("直播间当前不可用")
+        if (resolved.id_str != room.id) throw ApiException("直播间信息不匹配")
         val streamUrl = resolveStreamUrl(resolved.stream_url)
             ?: throw ApiException("直播间没有可用的 HLS 地址")
         LivePlayback(
@@ -1718,7 +1723,8 @@ class DouyinApi(
 
     private fun mapLiveRoom(dto: LiveRoomDto): LiveRoom? {
         val webRid = dto.owner?.web_rid.orEmpty()
-        if (dto.id_str.isBlank() || webRid.isBlank()) return null
+        val feedStreamUrl = resolveStreamUrl(dto.stream_url)
+        if (dto.id_str.isBlank() || (webRid.isBlank() && feedStreamUrl == null)) return null
         val viewer = when {
             dto.room_view_stats?.is_hidden == false &&
                 dto.room_view_stats.display_short.isNotBlank() ->
@@ -1734,6 +1740,7 @@ class DouyinApi(
             ownerAvatarUrl = dto.owner?.avatar?.firstOrNull()?.let(::forceHttps),
             coverUrl = dto.cover?.url_list?.firstOrNull()?.let(::forceHttps),
             viewerText = viewer,
+            feedStreamUrl = feedStreamUrl,
         )
     }
 

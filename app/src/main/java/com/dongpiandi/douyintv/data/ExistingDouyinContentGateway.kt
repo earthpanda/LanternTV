@@ -3,6 +3,8 @@ package com.dongpiandi.douyintv.data
 import com.dongpiandi.douyintv.AppContainer
 import com.dongpiandi.douyintv.contract.DouyinContentGateway
 import com.dongpiandi.douyintv.model.LiveRoom
+import com.dongpiandi.douyintv.model.LivePlayback
+import com.dongpiandi.douyintv.network.ApiException
 import com.dongpiandi.douyintv.model.ShortVideo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,15 +13,20 @@ import kotlinx.coroutines.withContext
 class ExistingDouyinContentGateway(
     private val container: AppContainer,
     private val primaryRecommendations: suspend (Int) -> List<ShortVideo> = { container.api.loadShortVideos(it) },
+    private val tabRecommendations: suspend (Int) -> List<ShortVideo> = { container.api.loadTabShortVideos(it) },
 ) : DouyinContentGateway {
     private val api get() = container.api
+    private val recommendationFallback = RecommendationFallback()
     override fun hasSession() = container.sessionStore.hasSession()
+    override suspend fun refreshVideoUrls(videoId: String) = api.resolveMobileVideo(videoId)
     override suspend fun recommendations(page: Int) = if (hasSession()) {
         primaryRecommendations(page)
     } else {
-        firstUsableSource(
-            listOf({ primaryRecommendations(page) }, { api.loadTabShortVideos(page) }),
-        ) { it.isNotEmpty() || page > 1 }
+        recommendationFallback.page(page, listOf(
+            RecommendationFallback.Source(primaryRecommendations),
+            RecommendationFallback.Source(tabRecommendations),
+            RecommendationFallback.Source { api.loadMobileShortVideos(it) },
+        ))
     }
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String) = api.searchVideos(keyword, cursor, searchId, backtrace)
     override suspend fun selfProfile() = api.loadSelfProfile()
@@ -36,10 +43,23 @@ class ExistingDouyinContentGateway(
     override suspend fun danmaku(videoId: String, durationMs: Long) = api.loadDanmaku(videoId, durationMs)
     override suspend fun liveRooms() = api.loadLiveRooms()
     override suspend fun liveRoomsPage(offset: Long) = api.loadLiveRoomsPage(offset)
-    override suspend fun resolveLive(room: LiveRoom) = firstUsableSource(
-        listOf({ api.resolveLiveRoom(room) }, { api.resolveLivePage(room) }),
-    ) { it.streamUrl.isNotBlank() }
-    override suspend fun resolveLiveAfterFailure(room: LiveRoom) = api.resolveLivePage(room)
+    override suspend fun resolveLive(room: LiveRoom) = resolveLiveSources(room, emptySet())
+    override suspend fun resolveLiveAfterFailure(room: LiveRoom) = resolveLiveSources(room, setOf("edwinpzy"))
+    override suspend fun resolveLiveAfterFailure(room: LiveRoom, failedSources: Set<String>) =
+        resolveLiveSources(room, failedSources)
+
+    private suspend fun resolveLiveSources(room: LiveRoom, failedSources: Set<String>): LivePlayback {
+        val candidates = listOf<Pair<String, suspend () -> LivePlayback>>(
+            "edwinpzy" to { api.resolveLiveRoom(room) },
+            "live_page" to { api.resolveLivePage(room) },
+            "live_feed" to {
+                val url = room.feedStreamUrl?.takeIf { it.startsWith("https://") }
+                    ?: throw ApiException("直播列表没有可用地址")
+                LivePlayback(room.id, url, room.title, room.ownerName, sourceId = "live_feed")
+            },
+        )
+        return firstLiveSource(room.id, failedSources, candidates)
+    }
     override suspend fun setFavorite(videoId: String, favorite: Boolean) = api.setFavorite(videoId, favorite)
     override suspend fun setWatchLater(videoId: String, add: Boolean) = api.setWatchLater(videoId, add)
     override suspend fun setFollow(authorUid: String, authorSecUid: String, follow: Boolean) = api.setFollow(authorUid, authorSecUid, follow)

@@ -102,6 +102,7 @@ data class LiveRoom(
     val ownerAvatarUrl: String?,
     val coverUrl: String?,
     val viewerText: String,
+    val feedStreamUrl: String? = null,
 )
 
 data class LivePlayback(

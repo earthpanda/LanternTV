@@ -16,6 +16,7 @@ import com.dongpiandi.douyintv.model.VideoPage
 interface DouyinContentGateway {
     fun hasSession(): Boolean
     suspend fun recommendations(page: Int): List<ShortVideo>
+    suspend fun refreshVideoUrls(videoId: String): List<String> = emptyList()
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
     suspend fun selfProfile(): UserProfile
     suspend fun authorProfile(authorSecUid: String): UserProfile
@@ -37,6 +38,8 @@ interface DouyinContentGateway {
         if (offset == 0L) LiveRoomPage(liveRooms(), 0, false) else LiveRoomPage(emptyList(), offset, false)
     suspend fun resolveLive(room: LiveRoom): LivePlayback
     suspend fun resolveLiveAfterFailure(room: LiveRoom): LivePlayback = resolveLive(room)
+    suspend fun resolveLiveAfterFailure(room: LiveRoom, failedSources: Set<String>): LivePlayback =
+        resolveLiveAfterFailure(room)
     suspend fun setFavorite(videoId: String, favorite: Boolean)
     suspend fun setWatchLater(videoId: String, add: Boolean)
     suspend fun setFollow(authorUid: String, authorSecUid: String, follow: Boolean): Boolean

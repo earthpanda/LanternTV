@@ -301,16 +301,19 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                 } ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${preparedPlayer != null} restore=${restoreMs > 1000}")
                 val candidates = item.playbackUrls()
-                val urls = if (item.live) candidates else nextCandidate?.urls ?: mediaRoutes.order(candidates, cookie)
+                var urls = if (item.live) candidates else nextCandidate?.urls ?: mediaRoutes.order(candidates, cookie)
                 android.util.Log.i("LanternPlayback", "source candidates=${urls.size}")
                 var retries = 0
                 var lastLiveSource = ""
+                val failedLiveSources = mutableSetOf<String>()
+                val failedVideoUrls = mutableSetOf<String>()
+                var refreshedVideoUrls = false
                 var outputFallback = false
                 var lastPosition = restoreMs
                 while (true) {
                 val mediaUrl = item.liveRoom?.let { room ->
-                    val resolved = if (retries > 0 && lastLiveSource == "edwinpzy") {
-                        playbackData.resolveLiveAfterFailure(room)
+                    val resolved = if (failedLiveSources.isNotEmpty()) {
+                        playbackData.resolveLiveAfterFailure(room, failedLiveSources)
                     } else {
                         playbackData.resolveLive(room)
                     }
@@ -318,7 +321,7 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                     android.util.Log.i("LanternPlayback", "live source=${resolved.sourceId} attempt=$retries")
                     resolved.streamUrl
                 } ?: urls.takeIf { it.isNotEmpty() }?.let { it[retries % it.size] } ?: item.url
-                val bridge = if (retries == 0 && !outputFallback && item.liveRoom == null && preparedBridge != null) preparedBridge else MediaProxy(mediaUrl, Source.DOUYIN, cookie)
+                val bridge = if (retries == 0 && !outputFallback && !refreshedVideoUrls && item.liveRoom == null && preparedBridge != null) preparedBridge else MediaProxy(mediaUrl, Source.DOUYIN, cookie)
                 proxy = bridge
                 var created = player ?: AndroidPlayer.create(applicationContext).also {
                     player = it
@@ -337,8 +340,7 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                     result = loadSource(created, bridge, item.live)
                 }
                 val rejection = (result as? CommandResult.Rejected)?.failure
-                if (rejection != null && !searchingForPicture &&
-                    (!item.live || rejection.code != PlaybackErrorCode.SOURCE_IO)) {
+                if (rejection != null && !searchingForPicture && rejection.code != PlaybackErrorCode.SOURCE_IO) {
                     binding.status.text = "无法打开视频：${rejection.code}"
                     if (item.live) finishFailedLive(generation) else setControls(true)
                     return@launch
@@ -456,6 +458,7 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                     created.pause()
                 }
                 if (!item.live && (code == PlaybackErrorCode.SOURCE_IO || missingVideo)) mediaRoutes.recordFailure(mediaUrl)
+                if (!item.live && (code == PlaybackErrorCode.SOURCE_IO || missingVideo)) failedVideoUrls += mediaUrl
                 android.util.Log.w("LanternPlayback", "playback failed code=$code missingVideo=$missingVideo positionMs=$lastPosition retry=$retries")
                 if (!outputFallback && code == PlaybackErrorCode.OUTPUT_FAILED) {
                     // Reopen the same media after a renderer failure, not the next URL.
@@ -482,6 +485,26 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                     if (item.live) showPlaybackNotice(R.string.player_loading)
                     continue
                 }
+                val exhaustedVideoUrls = !item.live && item.video != null &&
+                    ((searchingForPicture && retries >= urls.lastIndex) ||
+                        (!searchingForPicture && code == PlaybackErrorCode.SOURCE_IO && retries >= 2))
+                if (exhaustedVideoUrls && !refreshedVideoUrls) {
+                    refreshedVideoUrls = true
+                    val refreshed = try {
+                        playbackData.refreshVideoUrls(item.video!!.id).filterNot { it in failedVideoUrls }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("LanternPlayback", "video refresh failed type=${error.javaClass.simpleName}")
+                        emptyList()
+                    }
+                    if (refreshed.isNotEmpty()) {
+                        urls = mediaRoutes.order(refreshed, cookie)
+                        retries = -1
+                        searchingForPicture = false
+                        android.util.Log.i("LanternPlayback", "video source refreshed candidates=${urls.size}")
+                    }
+                }
                 if (searchingForPicture && retries >= urls.lastIndex) {
                     snapshot = failure.copy(phase = PlaybackPhase.FAILED)
                     updateKeepScreenOn()
@@ -493,6 +516,7 @@ class TvPlayerActivity : DesignPointsActivity(), TextureView.SurfaceTextureListe
                     if (item.live) finishFailedLive(generation)
                     break
                 }
+                if (item.live && lastLiveSource.isNotEmpty()) failedLiveSources += lastLiveSource
                 retries++
                 speedApplied = false
                 if (item.live) {
