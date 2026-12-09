@@ -187,7 +187,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun accountTabsKeepSuccessfulEmptyPagesAndReuseLoadedContent() = runTest {
+    fun accountTabsShowCachedCardsThenAppendOnlyNewIdsAndKeepTheirPaginationCursor() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         try {
@@ -197,36 +197,66 @@ class HomeViewModelTest {
                 authorAvatarUrl = null, playUrls = listOf("https://example.invalid/video"),
                 coverUrl = null, durationMs = 0, likeCount = 0, commentCount = 0,
             )
-            var historyCalls = 0
+            val historyCursors = mutableListOf<Long>()
+            var worksCalls = 0
+            var favoriteCalls = 0
             val api = object : DouyinContentGateway by unsupportedGateway() {
                 override fun hasSession() = true
                 override suspend fun selfProfile() =
                     UserProfile("User", "", "account", null, 0, 0, 0, 0, "")
 
-                override suspend fun authorVideos(authorSecUid: String, cursor: Long) = empty
-                override suspend fun authorLikedVideos(authorSecUid: String, cursor: Long) = empty
-                override suspend fun favorites(cursor: Long): VideoPage = throw java.io.IOException()
+                override suspend fun authorVideos(authorSecUid: String, cursor: Long): VideoPage {
+                    worksCalls++
+                    return empty
+                }
+                override suspend fun favorites(cursor: Long): VideoPage {
+                    favoriteCalls++
+                    throw java.io.IOException("暂时无法加载收藏")
+                }
                 override suspend fun history(cursor: Long): VideoPage {
-                    historyCalls++
-                    return empty.copy(videos = listOf(historyVideo))
+                    historyCursors += cursor
+                    delay(10)
+                    return when {
+                        cursor == 20L -> VideoPage(listOf(historyVideo, historyVideo.copy(id = "older")), 40, false)
+                        historyCursors.size == 1 -> VideoPage(listOf(historyVideo, historyVideo), 20, true)
+                        else -> VideoPage(listOf(historyVideo, historyVideo.copy(id = "new")), 30, true)
+                    }
                 }
             }
             val viewModel = HomeViewModel(api, dispatcher)
             viewModel.refreshProfile()
             advanceUntilIdle()
             val profile = viewModel.profile.value as HomeProfileState.Ready
-            assertEquals(
-                setOf(HomeSection.HISTORY, HomeSection.WORKS, HomeSection.LIKED),
-                profile.sections,
-            )
+            assertEquals("account", profile.profile.secUid)
+            assertTrue(historyCursors.isEmpty())
+            assertEquals(0, worksCalls)
+            assertEquals(0, favoriteCalls)
+
+            viewModel.show(HomeSection.HISTORY, accountUid = "account")
+            advanceUntilIdle()
+            assertEquals(listOf("history"), viewModel.state.value.cards.map { it.id })
+
             viewModel.show(HomeSection.WORKS)
+            advanceUntilIdle()
             assertEquals(emptyList<CardItem>(), viewModel.state.value.cards)
             assertFalse(viewModel.state.value.loading)
             assertFalse(viewModel.state.value.hasMore)
-            viewModel.show(HomeSection.HISTORY)
+            assertEquals(1, worksCalls)
+
+            viewModel.show(HomeSection.FAVORITES)
             advanceUntilIdle()
+            assertEquals("暂时无法加载收藏", viewModel.state.value.error)
+            assertEquals(1, favoriteCalls)
+
+            viewModel.show(HomeSection.HISTORY, accountUid = "account")
+            assertTrue(viewModel.state.value.loading)
             assertEquals(listOf("history"), viewModel.state.value.cards.map { it.id })
-            assertEquals(1, historyCalls)
+            viewModel.show(HomeSection.HISTORY, accountUid = "account")
+            viewModel.requestMore(0)
+            advanceUntilIdle()
+            assertEquals(listOf(0L, 0L, 20L), historyCursors)
+            assertEquals(listOf("history", "new", "older"), viewModel.state.value.cards.map { it.id })
+            assertFalse(viewModel.state.value.hasMore)
         } finally {
             Dispatchers.resetMain()
         }

@@ -16,9 +16,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +54,7 @@ internal sealed interface HomeProfileState {
     data object SignIn : HomeProfileState
     data object SessionExpired : HomeProfileState
     data object Failed : HomeProfileState
-    data class Ready(val profile: UserProfile, val sections: Set<HomeSection>) : HomeProfileState
+    data class Ready(val profile: UserProfile) : HomeProfileState
 }
 
 internal class HomeViewModel(
@@ -106,6 +103,10 @@ internal class HomeViewModel(
     private var page: Page? = null
     private var livePrefetch: Page? = null
     private var profileJob: Job? = null
+    private var cachedAccountUid: String? = null
+
+    fun canShowCachedAccount(accountUid: String): Boolean =
+        cachedAccountUid == accountUid && api.hasSession()
 
     fun refreshProfile() {
         if (profileJob?.isActive == true) return
@@ -114,14 +115,20 @@ internal class HomeViewModel(
             try {
                 mutableProfile.value = if (api.hasSession()) {
                     val user = requestMutex.withLock { api.selfProfile() }
-                    val available = loadAccountSections(user.secUid)
-                    accountPages.clear()
-                    available.associateByTo(accountPages) { it.section }
-                    HomeProfileState.Ready(user, accountPages.keys.toSet())
-                } else HomeProfileState.SignIn
+                    ensureActive()
+                    if (cachedAccountUid != user.secUid) {
+                        clearAccountPages()
+                        cachedAccountUid = user.secUid
+                    }
+                    HomeProfileState.Ready(user)
+                } else {
+                    clearAccountPages()
+                    HomeProfileState.SignIn
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: DouyinSessionExpiredException) {
+                clearAccountPages()
                 mutableProfile.value = HomeProfileState.SessionExpired
             } catch (_: Exception) {
                 mutableProfile.value = HomeProfileState.Failed
@@ -131,31 +138,23 @@ internal class HomeViewModel(
 
     fun clearProfile() {
         profileJob?.cancel()
-        accountPages.clear()
         mutableProfile.value = HomeProfileState.Idle
     }
 
-    private suspend fun loadAccountSections(accountUid: String): List<Page> = coroutineScope {
-        HomeSection.accountSections.map { section ->
-            async {
-                val tab = Page(section, keyword = "", accountUid)
-                if (section == HomeSection.LIKED) return@async tab
-                try {
-                    val result = fetch(tab)
-                    tab.cursor = result.cursor
-                    val hasMore = result.hasMore && result.cursor > 0
-                    tab.remainingInitialPages = if (result.cards.isEmpty() && hasMore) 1 else 0
-                    tab.state = tab.state.copy(cards = result.cards, hasMore = hasMore)
-                    tab
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (expired: DouyinSessionExpiredException) {
-                    throw expired
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }.awaitAll().filterNotNull()
+    fun clearAccount() {
+        clearProfile()
+        clearAccountPages()
+    }
+
+    private fun clearAccountPages() {
+        val active = page
+        if (active != null && active.section in HomeSection.accountSections) {
+            page = null
+            stopLoading(active)
+            mutableState.value = HomePageState()
+        }
+        accountPages.clear()
+        cachedAccountUid = null
     }
 
     fun show(section: HomeSection, keyword: String = "", accountUid: String = "") {
@@ -175,15 +174,19 @@ internal class HomeViewModel(
         }
         val next = when {
             section.continuesInPlayer -> cachedFeeds.getOrPut(section) { Page(section, keyword, accountUid) }
-            section in HomeSection.accountSections -> accountPages[section] ?: Page(section, keyword, accountUid)
+            section in HomeSection.accountSections ->
+                accountPages.getOrPut(section) { Page(section, keyword, accountUid) }
             else -> Page(section, keyword, accountUid)
         }
         val previous = page
         page = next
-        previous?.let(::stopLoading)
-        mutableState.value = next.state
-        if (!next.state.loading && next.remainingInitialPages > 0 && next.state.hasMore) {
-            load(next, next.remainingInitialPages)
+        if (previous !== next) previous?.let(::stopLoading)
+        when {
+            next.state.loading -> mutableState.value = next.state
+            section in HomeSection.accountSections ->
+                load(next, 1, refreshFromStart = next.remainingInitialPages == 0)
+            next.remainingInitialPages > 0 && next.state.hasMore -> load(next, next.remainingInitialPages)
+            else -> mutableState.value = next.state
         }
     }
 
@@ -226,7 +229,7 @@ internal class HomeViewModel(
         val active = page ?: return
         if (!active.state.hasMore || lastSeenIndex < 0) return
         if (active.state.loading) {
-            if (active.remainingInitialPages > 0) {
+            if (active.remainingInitialPages > 0 || active.section in HomeSection.accountSections) {
                 active.pendingEndIndex = maxOf(active.pendingEndIndex ?: lastSeenIndex, lastSeenIndex)
             }
             return
@@ -243,13 +246,14 @@ internal class HomeViewModel(
         else -> 1
     }
 
-    private fun load(active: Page, count: Int, delayMs: Long = 0) {
+    private fun load(active: Page, count: Int, delayMs: Long = 0, refreshFromStart: Boolean = false) {
         update(active, active.state.copy(loading = true, error = null, loginExpired = false,
             noNewCards = false, requestTimedOut = false))
         active.loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (delayMs > 0) delay(delayMs)
                 var batchSize = count
+                var refreshing = refreshFromStart
                 do {
                     for (index in 1..batchSize) {
                         val started = System.nanoTime()
@@ -259,7 +263,7 @@ internal class HomeViewModel(
                             if (delayMs > 0 && active.remainingInitialPages == INITIAL_FEED_PAGES) {
                                 fetchPrefetchedFirstPage(active)
                             } else {
-                                fetch(active)
+                                fetch(active, cursor = if (refreshing) 0L else active.cursor)
                             }
                         }
                         val cards = withContext(mappingDispatcher) {
@@ -269,18 +273,22 @@ internal class HomeViewModel(
                         if (active === livePrefetch && active.firstPageLoadedAtNs == null) {
                             active.firstPageLoadedAtNs = System.nanoTime()
                         }
-                        active.cursor = result.cursor
+                        // A fresh first page can add cards while an older pagination cursor stays usable.
+                        val keepPagination = refreshing && active.cursor > 0L
+                        if (!keepPagination) active.cursor = result.cursor
+                        val hasMore = if (keepPagination) active.state.hasMore else result.hasMore
+                        refreshing = false
                         active.searchId = result.searchId
                         active.searchBacktrace = result.searchBacktrace
                         if (active.section == HomeSection.RECOMMEND) active.recommendationPage++
                         if (active.remainingInitialPages > 0) active.remainingInitialPages--
-                        update(active, active.state.copy(cards = cards, hasMore = result.hasMore,
+                        update(active, active.state.copy(cards = cards, hasMore = hasMore,
                             noNewCards = cards.size == oldCards.size))
                         if (active.section.continuesInPlayer) {
                             timingLogger.info("${active.section.name.lowercase()} batch=$index/$batchSize " +
                                 "received=${result.cards.size} total=${cards.size} elapsed=${(System.nanoTime() - started) / 1_000_000}")
                         }
-                        if (!result.hasMore) break
+                        if (!hasMore) break
                     }
                     val endIndex = active.pendingEndIndex
                     active.pendingEndIndex = null
@@ -329,7 +337,7 @@ internal class HomeViewModel(
         return Result(cards, hasMore = next != null, cursor = next ?: cursor)
     }
 
-    private suspend fun fetch(page: Page): Result = when (page.section) {
+    private suspend fun fetch(page: Page, cursor: Long = page.cursor): Result = when (page.section) {
         HomeSection.RECOMMEND -> {
             val items = api.recommendations(page.recommendationPage)
             Result(items.mapNotNull(::cardForVideo), hasMore = true)
@@ -344,13 +352,14 @@ internal class HomeViewModel(
         else -> {
             check(api.hasSession()) { "请先登录" }
             val response = when (page.section) {
-                HomeSection.FAVORITES -> api.favorites(page.cursor)
-                HomeSection.HISTORY -> api.history(page.cursor)
-                HomeSection.WORKS -> api.authorVideos(accountUid(page), page.cursor)
-                HomeSection.LIKED -> api.selfLikedVideos(accountUid(page), page.cursor)
+                HomeSection.FAVORITES -> api.favorites(cursor)
+                HomeSection.HISTORY -> api.history(cursor)
+                HomeSection.WORKS -> api.authorVideos(accountUid(page), cursor)
+                HomeSection.LIKED -> api.selfLikedVideos(accountUid(page), cursor)
                 else -> error("页面不可用")
             }
-            Result(response.videos.mapNotNull(::cardForVideo), response.hasMore, response.cursor)
+            val hasMore = response.hasMore && response.cursor > 0L && response.cursor != cursor
+            Result(response.videos.mapNotNull(::cardForVideo), hasMore, response.cursor)
         }
     }
 

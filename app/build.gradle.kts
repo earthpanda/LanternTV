@@ -18,8 +18,8 @@ android {
         applicationId = "com.example.lanterntv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.3.13"
+        versionCode = 18
+        versionName = "0.3.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -69,6 +69,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation(project(":app-updater"))
     implementation("com.ai.media:playback-android:0.1.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")

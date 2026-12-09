@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:paddingHorizontal="68pt"
+    android:visibility="gone">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/settings_current_version"
+        android:textColor="@color/lantern_home_foreground_muted"
+        android:textSize="24pt" />
+
+    <TextView
+        android:id="@+id/current_version"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10pt"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:textColor="@color/lantern_home_foreground"
+        android:textSize="64pt" />
+
+    <TextView
+        android:id="@+id/check_update"
+        style="@style/LanternHomeTab"
+        android:layout_height="64pt"
+        android:layout_marginTop="36pt"
+        android:background="@drawable/lantern_search_background"
+        android:minWidth="220pt"
+        android:nextFocusUp="@id/settings"
+        android:text="@string/app_update_check"
+        android:textSize="26pt" />
+</LinearLayout>
