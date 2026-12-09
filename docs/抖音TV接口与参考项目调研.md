@@ -57,26 +57,26 @@
 4. **TV 操作**：参考项目进入推荐即播放，上下换视频、左右快进退、OK 暂停，菜单调出顶部导航与视频信息卡；评论和账号／博主主页从右侧打开。播放器部分需结合本项目现有能力适配。
 5. **当前移植缺口**：灯塔 TV 创建了 `DouyinWebTransport`，但没有调用其 `attachHost`；后续接收藏、关注等使用该通道的操作前，要先完整核对页面宿主、生命周期和真实账号结果，不能只添加按钮。
 
-依据：[参考项目 README](../../tv-content-research/EDwinpzy__douyin-tv/README.md)、[灯塔登录页](../app/src/main/java/com/dongpiandi/douyintv/LoginActivity.kt)、[会话存储](../app/src/main/java/com/dongpiandi/douyintv/data/SessionStore.kt)、[网页写请求通道](../app/src/main/java/com/dongpiandi/douyintv/network/DouyinWebTransport.kt)。
+依据：[参考项目 README](https://github.com/EDwinpzy/douyin-tv)、[灯塔登录页](../app/src/main/java/com/dongpiandi/douyintv/LoginActivity.kt)、[会话存储](../app/src/main/java/com/dongpiandi/douyintv/data/SessionStore.kt)、[网页写请求通道](../app/src/main/java/com/dongpiandi/douyintv/network/DouyinWebTransport.kt)。
 
 ### Jie009/DouYin-TV：隐藏网页取数，原生播放器播放
 
 隐藏 WebView 加载抖音网页，让网页自己发起请求；注入脚本监听网页的 XHR / fetch 和页面内已有数据，将带 `aweme_list` 的响应交给 Android，再由原生播放器组织队列。项目还包含从用户浏览器导入 Cookie 的方式以及针对部分请求的网页上下文处理。它的优点是复用网页会话和请求环境；代价是 WebView 冷启动、网页结构和资源消耗都要处理。它仍受平台验证和网页变化影响，不应把它理解为所有接口稳定可用。
 
-依据：[FeedHookScripts.java](../../tv-content-research/Jie009__DouYin-TV/app/src/main/java/mulin/tvdy/pump/FeedHookScripts.java)、[FeedRepository.java](../../tv-content-research/Jie009__DouYin-TV/app/src/main/java/mulin/tvdy/data/FeedRepository.java)、[CookieImportHelper.java](../../tv-content-research/Jie009__DouYin-TV/app/src/main/java/mulin/tvdy/auth/CookieImportHelper.java)。
+依据：[Jie009/DouYin-TV](https://github.com/Jie009/DouYin-TV) 中的 `FeedHookScripts.java`、`FeedRepository.java` 和 `CookieImportHelper.java`。
 
 ### Amor5207/douyin-tv：更宽的原生接口示例
 
 Java 数据层有推荐、搜索、直播推荐／关注、作者资料与作品、评论、喜欢、收藏、关注信息流、历史和扫码等实现，可用于查阅其他能力的调用路径与数据处理。它的许可证是 GPL-3.0，不能因为源码可见就直接当作 MIT 代码复制进当前项目；功能是否现在可用也需要重测。
 
-依据：[DouyinApi.java](../../tv-content-research/Amor5207__douyin-tv/src/ink/pengfei/douyin/net/DouyinApi.java)、[项目 README](../../tv-content-research/Amor5207__douyin-tv/README.md)。
+依据：[Amor5207/douyin-tv](https://github.com/Amor5207/douyin-tv) 的 README 和 `DouyinApi.java`。
 
 ### 网页壳与其他样本
 
-- [ygtec-org/douyin-tv](../../tv-content-research/ygtec-org__douyin-tv/README.md) 和 [markwaveio/douyin-tv-onn](../../tv-content-research/markwaveio__douyin-tv-onn__archive/README.md)：WebView 展示抖音网页，保留网页会话，并把电视按键适配到网页。后者 README 记录过 Android 14 设备上的播放、切换和登录保持；二维码登录没有稳定实现。
-- [mengnanmmw/DouyinTV-Android](../../tv-content-research/mengnanmmw__DouyinTV-Android__archive/README.md)：README 描述直连网页接口、原生播放及手机辅助导入会话，可参考左侧导航与焦点；这些描述本轮未做设备验证。
-- [xiaotian89/douyin-tv](../../tv-content-research/xiaotian89__douyin-tv__archive/README.md)：关注直播、作者列表和作品由外部服务支持；需要额外服务器，不能直接视作单 APK 方案。
-- [AxTV](../../tv-content-research/polite0803__AxTV__archive/README.md)：只有 README、更新记录和许可说明，未公开应用源码。README 描述了 `module/feed` 等入口、登录和更多 TV 功能，适合作能力线索，不作为源码证据。
+- [ygtec-org/douyin-tv](https://github.com/ygtec-org/douyin-tv) 和 [markwaveio/douyin-tv-onn](https://github.com/markwaveio/douyin-tv-onn)：WebView 展示抖音网页，保留网页会话，并把电视按键适配到网页。后者 README 记录过 Android 14 设备上的播放、切换和登录保持；二维码登录没有稳定实现。
+- [mengnanmmw/DouyinTV-Android](https://github.com/mengnanmmw/DouyinTV-Android)：README 描述直连网页接口、原生播放及手机辅助导入会话，可参考左侧导航与焦点；这些描述本轮未做设备验证。
+- [xiaotian89/douyin-tv](https://github.com/xiaotian89/douyin-tv)：关注直播、作者列表和作品由外部服务支持；需要额外服务器，不能直接视作单 APK 方案。
+- [AxTV](https://github.com/polite0803/AxTV)：只有 README、更新记录和许可说明，未公开应用源码。README 描述了 `module/feed` 等入口、登录和更多 TV 功能，适合作能力线索，不作为源码证据。
 
 ## 灯塔 TV 的实际链路
 
@@ -93,8 +93,6 @@ Java 数据层有推荐、搜索、直播推荐／关注、作者资料与作品
 4. **账号写入**：在用户自己的账号上逐项核对收藏、稍后、关注与历史／进度回写，检查失败提示和手机端实际状态；先接通网页写请求宿主和生命周期。
 5. **搜索与直播**：搜索遇 `verify_check` 时显示平台限制；直播先验证列表、进房和播放器格式，再考虑实时互动。
 
-## 本轮下载与范围
+## 调研范围
 
-已有浅克隆位于 `D:\work\as\tv-content-research`，包括 EDwinpzy、Amor5207、Jie009、ygtec-org、ymlyyy、bitstreamcn 等，具体提交可查同目录原有《调研报告》。本轮新增下载了 12 个公开仓库的 `main` 分支源码压缩包并解压为 `__archive` 目录：52Lolita、markwaveio、mengnanmmw、fdwhiusgfkhbvrenih、xiaotian89、jueming0731、ishare2121、polite0803/AxTV，以及 tsukiyo-zero、skydeadpeng、seanshigit、EDwinpzy 的红果相关项目。压缩包目录是下载时的分支快照，不含 Git 历史或可核验的提交号；AxTV 等仓库可能只有发布资料。
-
-GitHub 仓库搜索遇到匿名 API 频率限制，因此这不是全网或全部 GitHub 项目的完整清单。四平台的已有横向调研见 [平台内容与账号复用调研](../../tv-content-research/调研报告.md)。
+本轮根据公开仓库说明和下载时的源码快照整理。部分样本仅提供发布资料。GitHub 匿名 API 的频率限制缩小了检索范围。
