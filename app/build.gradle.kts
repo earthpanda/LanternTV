@@ -24,24 +24,29 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val officialSigningConfig = releaseSigning?.let { signing ->
+        signingConfigs.create("release") {
+            storeFile = file(signing.storeFile)
+            storePassword = signing.storePassword
+            keyAlias = signing.keyAlias
+            keyPassword = signing.keyPassword
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
+
     buildTypes {
+        debug {
+            if (officialSigningConfig != null) signingConfig = officialSigningConfig
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (releaseSigning != null) {
-                signingConfig = signingConfigs.create("release") {
-                    storeFile = file(releaseSigning.storeFile)
-                    storePassword = releaseSigning.storePassword
-                    keyAlias = releaseSigning.keyAlias
-                    keyPassword = releaseSigning.keyPassword
-                    enableV1Signing = true
-                    enableV2Signing = true
-                    enableV3Signing = true
-                }
-            }
+            signingConfig = officialSigningConfig
         }
     }
 
@@ -103,6 +108,7 @@ fun signingProperties(): ReleaseSigning? {
     val sources = listOfNotNull(
         envPath?.let { File(it) },
         rootProject.file("keystore.properties"),
+        File(System.getProperty("user.home"), ".android/lanterntv-signing/signing.properties"),
         rootProject.file("local.properties"),
     )
     sources
