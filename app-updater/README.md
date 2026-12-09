@@ -1,6 +1,6 @@
 # Android 应用更新模块
 
-模块读取应用自己仓库的 GitHub Release，不调用 GitHub API。将模块加入工程，在应用初始化时调用 `AppUpdater.cleanupInstalled(context)`，在需要时调用 `AppUpdater.check(context, "owner/repository")` 或 `AppUpdater.checkAndPrompt(activity, lifecycleScope, "owner/repository")`。仓库地址由各应用自行配置。可传入 HTTPS 代理前缀列表，空列表表示只直连。
+更新检查和 APK 下载均走应用自己仓库的 GitHub Release 官方地址。模块通过最新版的 `update.json` 检查版本。将模块加入工程，在应用初始化时调用 `AppUpdater.cleanupInstalled(context)`，在需要时调用 `AppUpdater.check(context, "owner/repository")` 或 `AppUpdater.checkAndPrompt(activity, lifecycleScope, "owner/repository")`。接入时只需配置应用自己的 GitHub 仓库。
 
 发布时，先使用原来的正式签名构建 APK，并递增 `versionCode`。运行下列命令从 APK 生成 `update.json`：
 

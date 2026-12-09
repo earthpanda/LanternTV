@@ -22,7 +22,6 @@ object AppUpdater {
         activity: Activity,
         scope: CoroutineScope,
         repository: String,
-        proxies: List<String> = ReleaseSource.defaultProxies,
         interactive: Boolean = true,
     ) {
         if (dialogs[activity]?.isShowing == true) return
@@ -39,7 +38,7 @@ object AppUpdater {
         if (interactive) Toast.makeText(activity, "正在检查更新", Toast.LENGTH_SHORT).show()
         scope.launch(Dispatchers.Main.immediate) {
             try {
-                val release = check(activity, repository, proxies)
+                val release = check(activity, repository)
                 lifecycle?.withResumed { Unit }
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 if (release == null) {
@@ -47,7 +46,7 @@ object AppUpdater {
                     if (state.interactive) Toast.makeText(activity, "暂时没有更新", Toast.LENGTH_SHORT).show()
                 } else {
                     Log.i("AppUpdate", "发现新版本 ${release.versionName}")
-                    val dialog = UpdateDialog(activity, scope, release, proxies) { dialogs.remove(activity) }
+                    val dialog = UpdateDialog(activity, scope, release) { dialogs.remove(activity) }
                     dialogs[activity] = dialog
                     dialog.show()
                 }
@@ -64,8 +63,8 @@ object AppUpdater {
         }
     }
 
-    suspend fun check(context: Context, repository: String, proxies: List<String> = ReleaseSource.defaultProxies): AvailableRelease? =
-        ReleaseSource.check(repository, UpdatePackage.currentCode(context), proxies)
+    suspend fun check(context: Context, repository: String): AvailableRelease? =
+        ReleaseSource.check(repository, UpdatePackage.currentCode(context))
 
     fun cleanupInstalled(context: Context) = UpdatePackage.cleanupInstalled(context)
 }
