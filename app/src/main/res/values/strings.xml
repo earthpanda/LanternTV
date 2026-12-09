@@ -4,6 +4,16 @@
     <string name="home_shortcut_recommend">随心看看</string>
     <string name="home_shortcut_history">最近观看</string>
     <string name="home_shortcut_live">直播观看</string>
+    <string name="home_content_title">此刻推荐</string>
+    <string name="home_content_picks">推荐精选</string>
+    <string name="home_content_live">正在直播</string>
+    <string name="home_content_live_now">直播中</string>
+    <string name="home_content_recommend_hint">一键播放推荐短视频</string>
+    <string name="home_content_live_hint">打开直播广场</string>
+    <string name="home_content_featured">精选短视频</string>
+    <string name="home_content_picks_empty">暂无推荐内容</string>
+    <string name="home_content_live_empty">暂无直播内容</string>
+    <string name="home_content_live_no_more">暂无更多直播</string>
     <string name="home_shortcut_history_empty">暂无最近观看记录</string>
     <string name="home_shortcut_history_unavailable">最近观看暂时不可用，请重试</string>
     <string name="home_shortcut_live_unavailable">暂无可播放的直播，请重试</string>

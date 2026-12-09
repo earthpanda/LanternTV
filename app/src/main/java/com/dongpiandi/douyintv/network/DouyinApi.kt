@@ -1164,9 +1164,15 @@ class DouyinApi(
     suspend fun loadLiveRooms(): List<LiveRoom> = loadLiveRoomsPage(0).rooms
 
     suspend fun loadLiveRoomsPage(offset: Long = 0): LiveRoomPage {
+        return loadLiveRoomsPage(offset, publicOnly = false)
+    }
+
+    internal suspend fun loadPublicLiveRooms(): List<LiveRoom> = loadLiveRoomsPage(0, publicOnly = true).rooms
+
+    private suspend fun loadLiveRoomsPage(offset: Long, publicOnly: Boolean): LiveRoomPage {
         val requestedOffset = offset.coerceAtLeast(0)
         val count = if (requestedOffset == 0L) 12 else 50
-        return loadFeed("live", requestedOffset, buildRequest = { cookies ->
+        return loadFeed("live", requestedOffset, publicOnly = publicOnly, buildRequest = { cookies ->
             val params = commonLiveParams()
                 .add("request_tag_from", "web")
                 .add("need_map", 1)
@@ -1470,12 +1476,13 @@ class DouyinApi(
     private suspend fun <T> loadFeed(
         name: String,
         position: Number,
+        publicOnly: Boolean = false,
         buildRequest: (Map<String, String>) -> Request,
         parse: (String) -> T,
     ): T = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         val timing = FeedHttpTiming()
-        val request = buildRequest(cookieEntries()).newBuilder()
+        val request = buildRequest(if (publicOnly) emptyMap() else cookieEntries()).newBuilder()
             .tag(FeedHttpTiming::class.java, timing)
             .build()
         val prepared = System.nanoTime()

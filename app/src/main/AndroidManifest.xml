@@ -12,14 +12,10 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
-    <queries>
-        <package android:name="com.gentv.tv" />
-    </queries>
-
     <application
         android:name=".DouyinTvApplication"
         android:allowBackup="false"
-        android:banner="@drawable/tv_banner"
+        android:banner="@drawable/lantern_tv_banner"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
@@ -49,6 +45,10 @@
                 <action android:name="com.gentv.tv.home.BIND_CONTENT" />
             </intent-filter>
         </service>
+
+        <provider android:name=".HomeArtworkProvider"
+            android:authorities="${applicationId}.homecontent"
+            android:exported="true" />
 
         <activity android:name=".TvPlayerActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AuthorActivity" android:exported="false" android:screenOrientation="landscape" />

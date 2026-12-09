@@ -259,6 +259,18 @@ class LanternActivity : DesignPointsActivity() {
         val actionId = restoredShortcut ?: intent.takeIf { it.action == Intent.ACTION_VIEW }
             ?.getStringExtra(HomeShortcut.ACTION_EXTRA)
         intent.removeExtra(HomeShortcut.ACTION_EXTRA)
+        if (actionId != null && '/' in actionId) {
+            val item = (application as DouyinTvApplication).container.homeContent.playback(actionId)
+            if (item != null) {
+                PlaybackQueue.items = listOf(item)
+                PlaybackQueue.index = 0
+                PlaybackQueue.homeFeed = null
+                startActivity(Intent(this, TvPlayerActivity::class.java))
+                return
+            }
+            selectFeed(if (actionId.substringAfter('/').startsWith("room-")) Section.LIVE else Section.RECOMMEND)
+            return
+        }
         when (val target = HomeShortcut.entries.firstOrNull { it.actionId == actionId }?.section) {
             Section.RECOMMEND, Section.LIVE -> {
                 selectFeed(target)

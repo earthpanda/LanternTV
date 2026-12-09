@@ -38,6 +38,7 @@ class DouyinTvApplication : Application() {
 
 class AppContainer(application: Application) {
     val content: DouyinContentGateway by lazy { ExistingDouyinContentGateway(this) }
+    internal val homeContent by lazy { PublicHomeContent(application, api) }
     val signer = AbogusSigner()
     val identityStore = DeviceIdentityStore(application, signer)
     val sessionStore = SessionStore(application)
